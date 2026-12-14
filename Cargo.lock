@@ -2606,7 +2606,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "sculta-watch"
+name = "scultui"
 version = "0.1.0"
 dependencies = [
  "bytemuck",

@@ -1,8 +1,8 @@
 [package]
-name = "sculta-watch"
+name = "scultui"
 version = "0.1.0"
 edition = "2024"
-description = "Native macOS client in Rune for watching AI agents model 3D geometry headlessly on Sculta"
+description = "Native macOS Metal visualizer in Rune for watching parallel headless AI agents model 3D geometry in Sculta"
 
 [dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "51ec9b68fa1800ce7900309b6afece2539178edc", features = ["tooling"] }

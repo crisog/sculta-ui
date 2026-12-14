@@ -251,7 +251,7 @@ fn main() {
     let watch = detect_watch_config();
 
     let spec = AppSpec::<AppState> {
-        title: "Sculta",
+        title: "Scultui",
         size: (1440.0, 860.0),
         min_size: Some((900.0, 560.0)),
         init: || build_initial_state(WatchConfig::Directory(default_sessions_dir())),
@@ -263,7 +263,7 @@ fn main() {
         setup: Some(setup),
         poll: Some(poll),
         on_key: Some(on_key),
-        ..AppSpec::without_init("Sculta", (1440.0, 860.0), ui::view)
+        ..AppSpec::without_init("Scultui", (1440.0, 860.0), ui::view)
     };
 
     App::new_with(spec, move || build_initial_state(watch))

@@ -156,7 +156,7 @@ fn titlebar(s: &AppState, p: &Palette) -> El {
                     .center()
                     .child(text("S").font(ts(10.5, 700.0)).color(p.accent)),
             )
-            .child(text("Sculta").font(ts(13.0, 600.0)).color(p.text))
+            .child(text("Scultui").font(ts(13.0, 600.0)).color(p.text))
             .child(
                 row()
                     .items_center()
@@ -443,28 +443,37 @@ fn agent_tile(idx: usize, agent: &AgentSlot, p: &Palette) -> El {
         .border(1.0, p.pill_border)
         .child(text(rev_text).font(ts_mono(10.0, 600.0)).color(rev_col));
 
-    let bottom_left = row()
-        .pin(Some(9.0), None, None, Some(9.0))
-        .px(8.0)
-        .py(4.0)
-        .radius(7.0)
-        .fill(p.pill_bg)
+    let bottom_bar = row()
+        .pin(Some(9.0), None, Some(9.0), Some(9.0))
+        .justify_between()
+        .items_center()
+        .gap(6.0)
         .child(
-            text(agent.step_label.clone())
-                .font(ts(10.5, 500.0))
-                .color(p.text_dim),
-        );
-
-    let bottom_right = row()
-        .pin(None, None, Some(9.0), Some(9.0))
-        .px(6.5)
-        .py(3.5)
-        .radius(6.0)
-        .fill(p.pill_bg)
+            row()
+                .min_w(0.0)
+                .shrink()
+                .clip_x()
+                .px(8.0)
+                .py(4.0)
+                .radius(7.0)
+                .fill(p.pill_bg)
+                .child(
+                    text(agent.step_label.clone())
+                        .font(ts(10.5, 500.0))
+                        .color(p.text_dim),
+                ),
+        )
         .child(
-            text(agent.source_tag.clone())
-                .font(ts_mono(9.5, 500.0))
-                .color(p.text_muted),
+            row()
+                .px(6.5)
+                .py(3.5)
+                .radius(6.0)
+                .fill(p.pill_bg)
+                .child(
+                    text(agent.source_tag.clone())
+                        .font(ts_mono(9.5, 500.0))
+                        .color(p.text_muted),
+                ),
         );
 
     el()
@@ -545,8 +554,7 @@ fn agent_tile(idx: usize, agent: &AgentSlot, p: &Palette) -> El {
         )
         .child(top_left)
         .child(top_right)
-        .child(bottom_left)
-        .child(bottom_right)
+        .child(bottom_bar)
 }
 
 fn expanded_view(idx: usize, agent: &AgentSlot, total: usize, p: &Palette) -> El {
