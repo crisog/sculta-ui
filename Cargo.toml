@@ -1,0 +1,25 @@
+[package]
+name = "scultui"
+version = "0.1.0"
+edition = "2024"
+description = "Native macOS Metal visualizer in Rune for watching parallel headless AI agents model 3D geometry in Sculta"
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "51ec9b68fa1800ce7900309b6afece2539178edc", features = ["tooling"] }
+sculta-core = { git = "https://github.com/wrong-nebula/sculta", rev = "bdf85539a2b458ba50e2acd92ec8a15d3bbc048b" }
+sculta-lang = { git = "https://github.com/wrong-nebula/sculta", rev = "bdf85539a2b458ba50e2acd92ec8a15d3bbc048b" }
+wgpu = { version = "~30.0.1", features = ["std", "wgsl"] }
+bytemuck = { version = "1.25", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+wgpu = { version = "~30.0.1", features = ["metal"] }
+
+[patch.crates-io]
+wgpu = { git = "https://github.com/anomalyco/rune", rev = "51ec9b68fa1800ce7900309b6afece2539178edc" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "51ec9b68fa1800ce7900309b6afece2539178edc" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "51ec9b68fa1800ce7900309b6afece2539178edc" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "51ec9b68fa1800ce7900309b6afece2539178edc" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "51ec9b68fa1800ce7900309b6afece2539178edc" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "51ec9b68fa1800ce7900309b6afece2539178edc" }
