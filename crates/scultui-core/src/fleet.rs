@@ -34,8 +34,12 @@ pub enum Gesture {
 }
 
 impl Gesture {
-    pub fn is_dragging_agent(&self, agent_id: &str) -> bool {
-        matches!(self, Self::Dragging { agent_id: id, .. } if id == agent_id)
+    pub fn owns_agent(&self, agent_id: &str) -> bool {
+        matches!(
+            self,
+            Self::Pressed { agent_id: id, .. } | Self::Dragging { agent_id: id, .. }
+                if id == agent_id
+        )
     }
 }
 
@@ -43,7 +47,7 @@ impl Gesture {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TickOutcome {
     pub changed: bool,
-    /// Exact delay until the next scheduled replay step or idle timeout, if any.
+    /// Remaining delay in seconds until the next scheduled replay step or idle timeout, if any.
     pub next_wake_secs: Option<f64>,
 }
 
@@ -99,6 +103,10 @@ impl Fleet {
         self.agents.iter().any(|a| a.playback.is_playing())
     }
 
+    fn has_pending_replay(&self) -> bool {
+        self.agents.iter().any(|a| a.playback.is_pending())
+    }
+
     pub fn framing_for(&self, idx: usize) -> Framing {
         if self.expanded == Some(idx) {
             Framing::Focus
@@ -107,12 +115,10 @@ impl Fleet {
         }
     }
 
+    /// Applies a UI/keyboard command. Returns `true` when the command was handled.
     pub fn apply_command(&mut self, cmd: Command) -> bool {
         match cmd {
             Command::SetRenderMode(mode) => {
-                if self.render_mode == mode {
-                    return false;
-                }
                 self.render_mode = mode;
                 true
             }
@@ -130,6 +136,9 @@ impl Fleet {
                 true
             }
             Command::FitVisible => {
+                if self.agents.is_empty() {
+                    return false;
+                }
                 if let Some(a) = self.expanded_agent_mut() {
                     a.fit_camera(Framing::Focus);
                 } else {
@@ -155,7 +164,10 @@ impl Fleet {
                     };
                     agent.present_frame(&first, framing);
                     agent.playback = if agent.history.len() > 1 {
-                        Playback::Pending { next_frame: 1 }
+                        Playback::Pending {
+                            next_frame: 1,
+                            remaining: agent.history.len() - 1,
+                        }
                     } else {
                         Playback::Live
                     };
@@ -211,19 +223,25 @@ impl Fleet {
                 if let Some(idx) = self.expanded
                     && !self.agents.is_empty()
                 {
-                    let next = (idx + 1) % self.agents.len();
+                    let next = idx.checked_add(1).map_or(0, |n| n % self.agents.len());
                     return self.apply_command(Command::Expand(next));
                 }
                 false
             }
             Command::ApplyPreset(preset) => {
                 if let Some(agent) = self.expanded_agent_mut() {
-                    agent.user_moved_cam = true;
                     agent.camera_goal.apply_preset(preset);
+                    self.turntable = false;
                     return true;
                 }
                 false
             }
+        }
+    }
+
+    fn cancel_gesture_for(&mut self, agent_id: &str) {
+        if self.gesture.owns_agent(agent_id) {
+            self.gesture = Gesture::Idle;
         }
     }
 
@@ -242,6 +260,7 @@ impl Fleet {
                 }
             }
             WatcherEvent::Reset { agent_id } => {
+                self.cancel_gesture_for(&agent_id);
                 if let Some(slot) = self.agents.iter_mut().find(|a| a.id == agent_id) {
                     slot.reset_session(now);
                 }
@@ -264,14 +283,7 @@ impl Fleet {
             }
             WatcherEvent::Removed { agent_id } => {
                 if let Some(pos) = self.agents.iter().position(|a| a.id == agent_id) {
-                    if matches!(
-                        &self.gesture,
-                        Gesture::Pressed { agent_id: id, .. }
-                            | Gesture::Dragging { agent_id: id, .. }
-                            if id == &agent_id
-                    ) {
-                        self.gesture = Gesture::Idle;
-                    }
+                    self.cancel_gesture_for(&agent_id);
                     self.agents.remove(pos);
                     self.expanded = match self.expanded {
                         Some(exp) if exp == pos => None,
@@ -297,44 +309,65 @@ impl Fleet {
 
         let expanded = self.expanded;
         for (i, agent) in self.agents.iter_mut().enumerate() {
+            let framing = if expanded == Some(i) {
+                Framing::Focus
+            } else {
+                Framing::Tile
+            };
             match agent.playback {
                 Playback::Live => {}
-                Playback::Pending { next_frame } => {
-                    if next_frame < agent.history.len() {
+                Playback::Pending {
+                    next_frame,
+                    remaining,
+                } => {
+                    if remaining > 0 && next_frame < agent.history.len() {
                         let deadline =
                             now + REPLAY_INITIAL_DELAY_SECS + (i as f64) * REPLAY_STAGGER_SECS;
                         agent.playback = Playback::Scheduled {
                             next_frame,
+                            remaining,
                             deadline,
                         };
                         record_deadline(deadline);
                     } else {
                         agent.playback = Playback::Live;
+                        if let Some(latest) = agent.history.back().cloned() {
+                            agent.present_frame(&latest, framing);
+                            changed = true;
+                        }
                     }
                 }
                 Playback::Scheduled {
                     next_frame,
+                    remaining,
                     deadline,
                 } => {
-                    if next_frame >= agent.history.len() {
+                    if remaining == 0 || next_frame >= agent.history.len() {
                         agent.playback = Playback::Live;
+                        if let Some(latest) = agent.history.back().cloned() {
+                            agent.present_frame(&latest, framing);
+                            changed = true;
+                        }
                     } else if now >= deadline {
                         let frame = agent.history[next_frame].clone();
-                        let framing = if expanded == Some(i) {
-                            Framing::Focus
-                        } else {
-                            Framing::Tile
-                        };
                         agent.present_frame(&frame, framing);
-                        if next_frame + 1 < agent.history.len() {
+                        let next_remaining = remaining - 1;
+                        if next_remaining > 0 && next_frame + 1 < agent.history.len() {
                             let next_deadline = now + REPLAY_STEP_SECS;
                             agent.playback = Playback::Scheduled {
                                 next_frame: next_frame + 1,
+                                remaining: next_remaining,
                                 deadline: next_deadline,
                             };
                             record_deadline(next_deadline);
                         } else {
                             agent.playback = Playback::Live;
+                            // Rejoin live state if newer frames arrived during replay.
+                            if next_frame + 1 < agent.history.len()
+                                && let Some(latest) = agent.history.back().cloned()
+                            {
+                                agent.present_frame(&latest, framing);
+                            }
                         }
                         changed = true;
                     } else {
@@ -354,7 +387,7 @@ impl Fleet {
             }
         }
 
-        let next_wake_secs = earliest_deadline.map(|d| (d - now).max(0.01));
+        let next_wake_secs = earliest_deadline.map(|d| (d - now).max(0.0));
         TickOutcome {
             changed,
             next_wake_secs,
@@ -367,12 +400,13 @@ impl Fleet {
         let clamped_dt = dt.clamp(0.0, 0.1);
         let mut animating = false;
         for (i, agent) in self.agents.iter_mut().enumerate() {
-            let dragged = self.gesture.is_dragging_agent(&agent.id);
-            if agent.tick_camera(i, clamped_dt, self.turntable, dragged) {
+            let held = self.gesture.owns_agent(&agent.id);
+            if agent.tick_camera(i, clamped_dt, self.turntable, held) {
                 animating = true;
             }
         }
-        animating || self.is_replaying()
+        // Keep one frame alive only while a freshly started replay waits for `tick()` to arm its wake timer.
+        animating || self.has_pending_replay()
     }
 
     /// Starts a tile pointer gesture on agent `idx`.
@@ -442,8 +476,14 @@ impl Fleet {
         false
     }
 
-    /// Finishes the active gesture. Returns `true` if it resolved as a clean click that expanded a tile.
-    pub fn end_drag(&mut self) -> bool {
+    /// Finishes the active gesture, honoring cancellation and final release displacement.
+    /// Returns `true` if it resolved as a clean click that expanded a tile.
+    pub fn end_drag(&mut self, dx: f32, dy: f32, cancelled: bool) -> bool {
+        if cancelled {
+            self.gesture = Gesture::Idle;
+            return false;
+        }
+        let _ = self.move_drag(dx, dy);
         let gesture = std::mem::take(&mut self.gesture);
         if let Gesture::Pressed {
             agent_id,

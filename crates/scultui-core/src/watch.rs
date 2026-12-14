@@ -35,7 +35,7 @@ pub enum WatcherEvent {
     },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WatchConfig {
     Directory(PathBuf),
     Files(Vec<PathBuf>),

@@ -11,10 +11,10 @@ pub enum ViewSlot {
 }
 
 impl ViewSlot {
-    pub fn to_mark(self) -> u32 {
+    pub fn to_mark(self) -> Option<u32> {
         match self {
-            Self::Expanded => EXPANDED_MARK,
-            Self::Tile(idx) => TILE_MARK_BASE.saturating_add(idx as u32),
+            Self::Expanded => Some(EXPANDED_MARK),
+            Self::Tile(idx) => u32::try_from(idx).ok()?.checked_add(TILE_MARK_BASE),
         }
     }
 
@@ -30,7 +30,7 @@ impl ViewSlot {
 
     pub fn resolve_agent_index(self, fleet: &Fleet) -> Option<usize> {
         match self {
-            Self::Expanded => fleet.expanded,
+            Self::Expanded => fleet.expanded.filter(|&idx| idx < fleet.agents.len()),
             Self::Tile(idx) => (idx < fleet.agents.len()).then_some(idx),
         }
     }
@@ -49,15 +49,19 @@ mod tests {
 
     #[test]
     fn slot_marks_round_trip_without_collision() {
-        assert_eq!(
-            ViewSlot::from_mark(ViewSlot::Expanded.to_mark()),
-            Some(ViewSlot::Expanded)
-        );
-        for idx in [0, 1, 10, 900, 2000] {
+        let exp = ViewSlot::Expanded.to_mark().unwrap();
+        assert_eq!(ViewSlot::from_mark(exp), Some(ViewSlot::Expanded));
+
+        let max_tile_idx = (u32::MAX - TILE_MARK_BASE) as usize;
+        for idx in [0, 1, 10, 900, 2000, max_tile_idx] {
             let slot = ViewSlot::Tile(idx);
-            assert_ne!(slot.to_mark(), ViewSlot::Expanded.to_mark());
-            assert_eq!(ViewSlot::from_mark(slot.to_mark()), Some(slot));
+            let mark = slot.to_mark().expect("valid tile index must encode");
+            assert_ne!(mark, exp);
+            assert_eq!(ViewSlot::from_mark(mark), Some(slot));
         }
+
+        assert_eq!(ViewSlot::Tile(max_tile_idx + 1).to_mark(), None);
+        assert_eq!(ViewSlot::Tile(usize::MAX).to_mark(), None);
         assert_eq!(ViewSlot::from_mark(0), None);
         assert_eq!(ViewSlot::from_mark(50), None);
     }

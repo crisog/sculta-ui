@@ -22,34 +22,60 @@ fn default_sessions_dir() -> PathBuf {
     PathBuf::from("/tmp/sculta-sessions")
 }
 
-fn detect_watch_config() -> WatchConfig {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+fn is_watch_flag(arg: &str) -> bool {
+    matches!(arg, "--watch-dir" | "--mcp-log" | "--watch")
+        || arg.starts_with("--watch-dir=")
+        || arg.starts_with("--mcp-log=")
+        || arg.starts_with("--watch=")
+}
+
+fn parse_watch_config<I, S>(
+    args: I,
+    env_watch_dir: Option<&str>,
+    env_mcp_log: Option<&str>,
+    default_dir: PathBuf,
+) -> (WatchConfig, Vec<String>)
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let args: Vec<String> = args.into_iter().map(|s| s.as_ref().to_string()).collect();
     let mut dir: Option<PathBuf> = None;
     let mut files: Vec<PathBuf> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
 
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--watch-dir" => match args.get(i + 1) {
-                Some(p) if !p.starts_with('-') => {
+            "--watch-dir" => match args.get(i + 1).map(String::as_str) {
+                Some(p) if !p.is_empty() && !is_watch_flag(p) => {
                     dir = Some(PathBuf::from(p));
                     i += 1;
                 }
-                _ => eprintln!("scultui: --watch-dir requires a directory path"),
+                Some("") => {
+                    warnings
+                        .push("scultui: --watch-dir requires a non-empty directory path".into());
+                    i += 1;
+                }
+                _ => warnings.push("scultui: --watch-dir requires a directory path".into()),
             },
-            flag @ ("--mcp-log" | "--watch") => match args.get(i + 1) {
-                Some(p) if !p.starts_with('-') => {
+            flag @ ("--mcp-log" | "--watch") => match args.get(i + 1).map(String::as_str) {
+                Some(p) if !p.is_empty() && !is_watch_flag(p) => {
                     files.push(PathBuf::from(p));
                     i += 1;
                 }
-                _ => eprintln!("scultui: {flag} requires a file path"),
+                Some("") => {
+                    warnings.push(format!("scultui: {flag} requires a non-empty file path"));
+                    i += 1;
+                }
+                _ => warnings.push(format!("scultui: {flag} requires a file path")),
             },
             other => {
                 if let Some(p) = other.strip_prefix("--watch-dir=") {
                     if !p.is_empty() {
                         dir = Some(PathBuf::from(p));
                     } else {
-                        eprintln!("scultui: --watch-dir= requires a directory path");
+                        warnings.push("scultui: --watch-dir= requires a directory path".into());
                     }
                 } else if let Some(p) = other
                     .strip_prefix("--mcp-log=")
@@ -58,7 +84,7 @@ fn detect_watch_config() -> WatchConfig {
                     if !p.is_empty() {
                         files.push(PathBuf::from(p));
                     } else {
-                        eprintln!("scultui: watch file flag requires a non-empty path");
+                        warnings.push("scultui: watch file flag requires a non-empty path".into());
                     }
                 }
             }
@@ -67,25 +93,34 @@ fn detect_watch_config() -> WatchConfig {
     }
 
     if let Some(d) = dir {
-        return WatchConfig::Directory(d);
+        return (WatchConfig::Directory(d), warnings);
     }
     if !files.is_empty() {
-        return WatchConfig::Files(files);
+        return (WatchConfig::Files(files), warnings);
     }
-    if let Ok(d) = std::env::var("SCULTA_WATCH_DIR") {
-        let d = d.trim();
-        if !d.is_empty() {
-            return WatchConfig::Directory(PathBuf::from(d));
-        }
+    if let Some(d) = env_watch_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        return (WatchConfig::Directory(PathBuf::from(d)), warnings);
     }
-    if let Ok(p) = std::env::var("SCULTA_MCP_LOG") {
-        let p = p.trim();
-        if !p.is_empty() {
-            return WatchConfig::Files(vec![PathBuf::from(p)]);
-        }
+    if let Some(p) = env_mcp_log.map(str::trim).filter(|s| !s.is_empty()) {
+        return (WatchConfig::Files(vec![PathBuf::from(p)]), warnings);
     }
 
-    WatchConfig::Directory(default_sessions_dir())
+    (WatchConfig::Directory(default_dir), warnings)
+}
+
+fn detect_watch_config() -> WatchConfig {
+    let env_dir = std::env::var("SCULTA_WATCH_DIR").ok();
+    let env_log = std::env::var("SCULTA_MCP_LOG").ok();
+    let (config, warnings) = parse_watch_config(
+        std::env::args().skip(1),
+        env_dir.as_deref(),
+        env_log.as_deref(),
+        default_sessions_dir(),
+    );
+    for w in warnings {
+        eprintln!("{w}");
+    }
+    config
 }
 
 fn setup(s: &mut AppState, waker: Waker) {
@@ -169,4 +204,36 @@ fn main() {
             drag_regions: true,
         })
         .run();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_parser_rejects_empty_values_and_preserves_leading_dash_filenames() {
+        let def = PathBuf::from("/default");
+
+        let (cfg, warns) = parse_watch_config(["--watch", ""], None, None, def.clone());
+        assert_eq!(cfg, WatchConfig::Directory(def.clone()));
+        assert_eq!(warns.len(), 1);
+
+        let (cfg, warns) = parse_watch_config(
+            ["--watch-dir", "", "--watch", "valid.jsonl"],
+            None,
+            None,
+            def.clone(),
+        );
+        assert_eq!(cfg, WatchConfig::Files(vec![PathBuf::from("valid.jsonl")]));
+        assert_eq!(warns.len(), 1);
+
+        let (cfg, warns) = parse_watch_config(["--watch", "-agent.jsonl"], None, None, def.clone());
+        assert_eq!(cfg, WatchConfig::Files(vec![PathBuf::from("-agent.jsonl")]));
+        assert!(warns.is_empty());
+
+        let (cfg, warns) =
+            parse_watch_config(["--watch-dir", "--watch", "valid.jsonl"], None, None, def);
+        assert_eq!(cfg, WatchConfig::Files(vec![PathBuf::from("valid.jsonl")]));
+        assert_eq!(warns.len(), 1);
+    }
 }

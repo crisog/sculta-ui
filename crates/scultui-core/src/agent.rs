@@ -46,10 +46,12 @@ pub enum Playback {
     /// Replay started outside a clock tick; armed with a real deadline on the next `tick(now)`.
     Pending {
         next_frame: usize,
+        remaining: usize,
     },
-    /// Advancing to `next_frame` at `deadline` seconds.
+    /// Advancing to `next_frame` at `deadline` seconds for `remaining` more frames.
     Scheduled {
         next_frame: usize,
+        remaining: usize,
         deadline: f64,
     },
 }
@@ -59,11 +61,27 @@ impl Playback {
         !matches!(self, Self::Live)
     }
 
+    pub fn is_pending(self) -> bool {
+        matches!(self, Self::Pending { .. })
+    }
+
     fn shift_after_pop_front(&mut self) {
         match self {
             Self::Live => {}
-            Self::Pending { next_frame } | Self::Scheduled { next_frame, .. } => {
-                *next_frame = next_frame.saturating_sub(1);
+            Self::Pending {
+                next_frame,
+                remaining,
+            }
+            | Self::Scheduled {
+                next_frame,
+                remaining,
+                ..
+            } => {
+                if *next_frame > 0 {
+                    *next_frame -= 1;
+                } else {
+                    *remaining = remaining.saturating_sub(1);
+                }
             }
         }
     }
@@ -192,6 +210,7 @@ impl AgentSlot {
         self.history.clear();
         self.playback = Playback::Live;
         self.rev = 0;
+        self.last_ms = 0.0;
         self.status = AgentStatus::Connecting;
         self.step_label = "Session restarted".to_string();
         self.mesh = Arc::new(MeshBundle::default());
@@ -233,25 +252,22 @@ impl AgentSlot {
     }
 
     /// Advances turntable orbit and exponential camera damping for one frame.
+    /// While `held` is true (pointer pressed or actively dragging), the camera stays frozen
+    /// so turntable motion does not drift beneath the drag origin snapshot.
     /// Returns `true` if the camera moved and another animation frame is needed.
-    pub fn tick_camera(
-        &mut self,
-        slot_idx: usize,
-        dt: f32,
-        turntable: bool,
-        dragged: bool,
-    ) -> bool {
+    pub fn tick_camera(&mut self, slot_idx: usize, dt: f32, turntable: bool, held: bool) -> bool {
+        if held {
+            return false;
+        }
         let mut animating = false;
-        if turntable && !dragged && !self.user_moved_cam {
+        if turntable && !self.user_moved_cam {
             let speed = 0.85 + ((slot_idx % 4) as f32) * 0.12;
             let step = dt * 0.36 * speed;
             self.camera_goal.yaw += step;
             self.camera.yaw += step;
             animating = true;
         }
-        if dragged {
-            self.camera = self.camera_goal;
-        } else if self.camera.damp_toward(self.camera_goal, dt) {
+        if self.camera.damp_toward(self.camera_goal, dt) {
             animating = true;
         }
         animating
@@ -290,6 +306,7 @@ mod tests {
         slot.history.push_back(shared);
         slot.playback = Playback::Scheduled {
             next_frame: 4,
+            remaining: 2,
             deadline: 1.0,
         };
 
@@ -300,6 +317,7 @@ mod tests {
             slot.playback,
             Playback::Scheduled {
                 next_frame: 1,
+                remaining: 2,
                 deadline: 1.0
             }
         );

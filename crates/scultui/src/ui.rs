@@ -482,12 +482,11 @@ fn agent_tile(idx: usize, agent: &AgentSlot, p: &Palette) -> El {
                     tx.live_only();
                 }
                 Phase::Move => {
-                    if st.fleet.move_drag(drag.dx, drag.dy) {
-                        tx.live_only();
-                    }
+                    st.fleet.move_drag(drag.dx, drag.dy);
+                    tx.live_only();
                 }
                 Phase::Up => {
-                    if !st.fleet.end_drag() {
+                    if !st.fleet.end_drag(drag.dx, drag.dy, drag.cancelled()) {
                         tx.live_only();
                     }
                 }
@@ -506,9 +505,13 @@ fn agent_tile(idx: usize, agent: &AgentSlot, p: &Palette) -> El {
             true
         })
         .child(
-            rune::effect(ViewSlot::Tile(idx).to_mark())
-                .key(format!("tile-fx-{}", agent.id))
-                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)),
+            rune::effect(
+                ViewSlot::Tile(idx)
+                    .to_mark()
+                    .expect("tile slot index fits in u32"),
+            )
+            .key(format!("tile-fx-{}", agent.id))
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)),
         )
         .child(top_left)
         .child(top_right)
@@ -667,12 +670,11 @@ fn expanded_view(idx: usize, agent: &AgentSlot, total: usize, p: &Palette) -> El
                     tx.live_only();
                 }
                 Phase::Move => {
-                    if st.fleet.move_drag(drag.dx, drag.dy) {
-                        tx.live_only();
-                    }
+                    st.fleet.move_drag(drag.dx, drag.dy);
+                    tx.live_only();
                 }
                 Phase::Up => {
-                    st.fleet.end_drag();
+                    st.fleet.end_drag(drag.dx, drag.dy, drag.cancelled());
                     tx.live_only();
                 }
             },
@@ -694,9 +696,13 @@ fn expanded_view(idx: usize, agent: &AgentSlot, total: usize, p: &Palette) -> El
             true
         })
         .child(
-            rune::effect(ViewSlot::Expanded.to_mark())
-                .key("expanded-fx")
-                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)),
+            rune::effect(
+                ViewSlot::Expanded
+                    .to_mark()
+                    .expect("expanded slot mark is constant"),
+            )
+            .key("expanded-fx")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)),
         )
         .child(top_left)
         .child(top_right)
