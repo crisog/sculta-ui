@@ -9,13 +9,11 @@ use super::{CameraUniforms, render_mode_id};
 
 fn build_uniforms(
     agent: &AgentSlot,
-    width: u32,
-    height: u32,
+    aspect: f32,
     mode: RenderMode,
 ) -> (CameraUniforms, CameraUniforms) {
     let cam = agent.camera;
     let eye = cam.eye();
-    let aspect = (width as f32) / (height as f32).max(1.0);
     let vp = build_view_proj(
         eye,
         cam.target,
@@ -72,10 +70,11 @@ pub(crate) fn draw_slot_scene(
     grid: (&wgpu::Buffer, u32),
     agent: &AgentSlot,
     mesh: &AgentGpuMesh,
+    aspect: f32,
     render_mode: RenderMode,
     show_grid: bool,
 ) {
-    let (uniforms, grid_uniforms) = build_uniforms(agent, target.width, target.height, render_mode);
+    let (uniforms, grid_uniforms) = build_uniforms(agent, aspect, render_mode);
     queue.write_buffer(&target.cam_buf, 0, bytemuck::bytes_of(&uniforms));
     queue.write_buffer(&target.grid_cam_buf, 0, bytemuck::bytes_of(&grid_uniforms));
 

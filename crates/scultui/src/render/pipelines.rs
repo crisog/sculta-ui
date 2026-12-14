@@ -219,26 +219,82 @@ fn create_line_pipeline(
 
 #[cfg(test)]
 mod tests {
+    use std::mem::{offset_of, size_of};
+
     use super::*;
+    use crate::render::CameraUniforms;
 
     #[test]
-    fn all_wgsl_shaders_parse_and_validate_with_naga() {
+    fn all_wgsl_shaders_parse_validate_and_expose_vs_fs_entry_points() {
         let shaders = [
-            ("backdrop.wgsl", BACKDROP_WGSL),
-            ("mesh.wgsl", MESH_WGSL),
-            ("line.wgsl", LINE_WGSL),
-            ("blit.wgsl", BLIT_WGSL),
+            (
+                "backdrop.wgsl",
+                BACKDROP_WGSL,
+                naga::valid::Capabilities::empty(),
+            ),
+            ("mesh.wgsl", MESH_WGSL, naga::valid::Capabilities::empty()),
+            ("line.wgsl", LINE_WGSL, naga::valid::Capabilities::empty()),
+            (
+                "blit.wgsl",
+                BLIT_WGSL,
+                naga::valid::Capabilities::IMMEDIATES,
+            ),
         ];
-        let mut validator = naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::all(),
-        );
-        for (name, src) in shaders {
+        for (name, src, caps) in shaders {
             let module = naga::front::wgsl::parse_str(src)
                 .unwrap_or_else(|e| panic!("{name} failed WGSL parse:\n{}", e.emit_to_string(src)));
+            let mut validator =
+                naga::valid::Validator::new(naga::valid::ValidationFlags::all(), caps);
             validator.validate(&module).unwrap_or_else(|e| {
                 panic!("{name} failed naga validation:\n{}", e.emit_to_string(src))
             });
+
+            let has_vs = module
+                .entry_points
+                .iter()
+                .any(|ep| ep.name == "vs" && ep.stage == naga::ShaderStage::Vertex);
+            let has_fs = module
+                .entry_points
+                .iter()
+                .any(|ep| ep.name == "fs" && ep.stage == naga::ShaderStage::Fragment);
+            assert!(has_vs, "{name} missing @vertex fn vs");
+            assert!(has_fs, "{name} missing @fragment fn fs");
         }
+    }
+
+    #[test]
+    fn host_vertex_and_uniform_layouts_match_wgsl_abi() {
+        assert_eq!(size_of::<CameraUniforms>(), 96);
+        assert_eq!(offset_of!(CameraUniforms, view_proj), 0);
+        assert_eq!(offset_of!(CameraUniforms, eye), 64);
+        assert_eq!(offset_of!(CameraUniforms, mode_flags), 80);
+
+        assert_eq!(size_of::<Vertex3D>(), 56);
+        assert_eq!(
+            MESH_VERTEX_ATTRS[0].offset,
+            offset_of!(Vertex3D, pos) as u64
+        );
+        assert_eq!(
+            MESH_VERTEX_ATTRS[1].offset,
+            offset_of!(Vertex3D, normal) as u64
+        );
+        assert_eq!(
+            MESH_VERTEX_ATTRS[2].offset,
+            offset_of!(Vertex3D, color) as u64
+        );
+        assert_eq!(
+            MESH_VERTEX_ATTRS[3].offset,
+            offset_of!(Vertex3D, pbr) as u64
+        );
+
+        assert_eq!(size_of::<LineVertex>(), 28);
+        assert_eq!(
+            LINE_VERTEX_ATTRS[0].offset,
+            offset_of!(LineVertex, pos) as u64
+        );
+        assert_eq!(
+            LINE_VERTEX_ATTRS[1].offset,
+            offset_of!(LineVertex, color) as u64
+        );
     }
 }

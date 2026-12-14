@@ -121,6 +121,7 @@ impl Compositor<AppState> for ScultaViewportCompositor {
                 let agent = &f.rt.state.fleet.agents[idx];
                 let w = (rect[2].round() as u32).max(64);
                 let h = (rect[3].round() as u32).max(64);
+                let aspect = (w as f32) / (h as f32).max(1.0);
 
                 let target = gpu.targets.ensure(
                     f.device,
@@ -147,6 +148,7 @@ impl Compositor<AppState> for ScultaViewportCompositor {
                     (&gpu.grid_buf, gpu.grid_count),
                     agent,
                     mesh,
+                    aspect,
                     render_mode,
                     show_grid,
                 );
