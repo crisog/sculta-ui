@@ -1,21 +1,25 @@
 Scultui — Source & Third-Party License Notices
 ==============================================
 
-Scultui is licensed under the GNU General Public License v3.0 or later
-(GPL-3.0-or-later). The full license text is included alongside this file
-in `LICENSE`.
+Scultui's source code is licensed under the MIT License (included
+alongside this file in `LICENSE`).
+
+Prebuilt Scultui binaries statically link `sculta-core` and `sculta-lang`,
+which are licensed under the GNU General Public License v3.0 or later
+(GPL-3.0-or-later). Distribution of combined binaries is subject to the
+terms of GPL-3.0-or-later for those components.
 
 Corresponding Source Code
 -------------------------
-- Scultui: https://github.com/crisog/sculta-ui
-- Sculta (sculta-core, sculta-lang — GPL-3.0-or-later):
+- Scultui (MIT): https://github.com/crisog/sculta-ui
+- Sculta (`sculta-core`, `sculta-lang` — GPL-3.0-or-later):
   https://github.com/wrong-nebula/sculta
 - Rune (MIT):
   https://github.com/anomalyco/rune
 
 Exact pinned dependency revisions and the complete transitive dependency
-graph (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0) are recorded in
-`Cargo.toml` and `Cargo.lock` in the Scultui repository.
+graph (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0, GPL-3.0-or-later)
+are recorded in `Cargo.toml` and `Cargo.lock` in the Scultui repository.
 
 ------------------------------------------------------------------------
 
