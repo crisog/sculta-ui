@@ -3,9 +3,12 @@ use rune::{
     Color, Cursor, Cx, Drag, El, MagnifyEvent, Phase, PointerButton, Tx, WheelEvent, col, el, row,
     text,
 };
+use scultui_core::grid_columns;
 
-use crate::state::{AgentSlot, AgentStatus, AppState, CameraPreset, RenderMode};
-use crate::viewport3d::{EXPANDED_SLOT, TILE_SLOT_BASE};
+use crate::slots::ViewSlot;
+use crate::state::{
+    AgentSlot, AgentStatus, AppState, CameraPreset, Command, DragAction, RenderMode,
+};
 
 pub const TITLEBAR_H: f32 = 42.0;
 
@@ -78,10 +81,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     cx.press_cursor(Cursor::Pointer);
     let p = palette();
 
-    let body = if let Some(idx) = s.expanded
-        && let Some(agent) = s.agents.get(idx)
+    let body = if let Some(idx) = s.fleet.expanded
+        && let Some(agent) = s.fleet.agents.get(idx)
     {
-        expanded_view(idx, agent, s.agents.len(), &p)
+        expanded_view(idx, agent, s.fleet.agents.len(), &p)
     } else {
         wall_grid_view(s, &p)
     };
@@ -95,10 +98,15 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 }
 
 fn titlebar(s: &AppState, p: &Palette) -> El {
-    let active = s.agents.iter().filter(|a| a.status.is_active()).count();
-    let total = s.agents.len();
+    let active = s
+        .fleet
+        .agents
+        .iter()
+        .filter(|a| a.status.is_active())
+        .count();
+    let total = s.fleet.agents.len();
 
-    let left = if let Some(agent) = s.expanded_agent() {
+    let left = if let Some(agent) = s.fleet.expanded_agent() {
         let dot_c = status_color(agent.status, p);
         row()
             .items_center()
@@ -114,7 +122,9 @@ fn titlebar(s: &AppState, p: &Palette) -> El {
                     .hover_fill(p.pill_hover)
                     .press_scale(0.96)
                     .motion(motion::SNAPPY)
-                    .on_press(|st: &mut AppState| st.collapse())
+                    .on_press(|st: &mut AppState| {
+                        st.fleet.apply_command(Command::Collapse);
+                    })
                     .child(
                         text(format!("← Grid ({total})"))
                             .font(ts(11.5, 500.0))
@@ -189,7 +199,7 @@ fn titlebar(s: &AppState, p: &Palette) -> El {
         .border(1.0, p.pill_border);
 
     for (mode, label) in modes {
-        let active = s.render_mode == mode;
+        let active = s.fleet.render_mode == mode;
         seg = seg.child(
             el().key(format!("vis-{label}"))
                 .px(9.0)
@@ -212,7 +222,7 @@ fn titlebar(s: &AppState, p: &Palette) -> El {
                 .press_scale(0.96)
                 .motion(motion::SNAPPY)
                 .on_press(move |st: &mut AppState| {
-                    st.render_mode = mode;
+                    st.fleet.apply_command(Command::SetRenderMode(mode));
                 })
                 .child(
                     text(label)
@@ -228,28 +238,27 @@ fn titlebar(s: &AppState, p: &Palette) -> El {
         .no_window_drag()
         .child(seg)
         .child(
-            toggle_pill("Grid", s.show_grid, p)
+            toggle_pill("Grid", s.fleet.show_grid, p)
                 .key("btn-grid")
-                .on_press(|st: &mut AppState| st.show_grid = !st.show_grid),
+                .on_press(|st: &mut AppState| {
+                    st.fleet.apply_command(Command::ToggleGrid);
+                }),
         )
         .child(
-            toggle_pill("Orbit", s.turntable, p)
+            toggle_pill("Orbit", s.fleet.turntable, p)
                 .key("btn-orbit")
                 .on_press(|st: &mut AppState| {
-                    st.turntable = !st.turntable;
-                    if st.turntable {
-                        for a in &mut st.agents {
-                            a.user_moved_cam = false;
-                        }
-                    }
+                    st.fleet.apply_command(Command::ToggleOrbit);
                 }),
         );
 
-    if s.has_replayable_history() {
+    if s.fleet.has_replayable_history() {
         right = right.child(
-            toggle_pill("Replay", s.is_replaying(), p)
+            toggle_pill("Replay", s.fleet.is_replaying(), p)
                 .key("btn-replay")
-                .on_press(|st: &mut AppState| st.start_replay()),
+                .on_press(|st: &mut AppState| {
+                    st.fleet.apply_command(Command::StartReplay);
+                }),
         );
     }
 
@@ -291,7 +300,7 @@ fn toggle_pill(label: &str, active: bool, p: &Palette) -> El {
 }
 
 fn wall_grid_view(s: &AppState, p: &Palette) -> El {
-    let n = s.agents.len();
+    let n = s.fleet.agents.len();
     if n == 0 {
         let watch_path = s.watch.display_path();
         return col()
@@ -355,19 +364,7 @@ fn wall_grid_view(s: &AppState, p: &Palette) -> El {
             );
     }
 
-    // Fluid responsive grid geometry:
-    // 1 -> 1x1, 2 -> 2x1, 3..4 -> 2x2, 5..6 -> 3x2, 7..8 -> 4x2, 9 -> 3x3, 10 -> 5x2, 11..12 -> 4x3
-    let cols = match n {
-        1 => 1,
-        2 => 2,
-        3 | 4 => 2,
-        5 | 6 => 3,
-        7..=8 => 4,
-        9 => 3,
-        10 => 5,
-        11..=12 => 4,
-        _ => 5,
-    };
+    let cols = grid_columns(n);
 
     let mut grid = col().w_full().grow(1.0).min_h(0.0).padding(10.0).gap(10.0);
 
@@ -375,7 +372,7 @@ fn wall_grid_view(s: &AppState, p: &Palette) -> El {
         let mut r = row().w_full().grow(1.0).min_h(0.0).gap(10.0);
         for c in 0..cols {
             let idx = row_start + c;
-            if let Some(agent) = s.agents.get(idx) {
+            if let Some(agent) = s.fleet.agents.get(idx) {
                 r = r.child(agent_tile(idx, agent, p));
             } else {
                 r = r.child(el().grow(1.0).min_w(0.0).h_full());
@@ -475,40 +472,22 @@ fn agent_tile(idx: usize, agent: &AgentSlot, p: &Palette) -> El {
         .on_drag(
             move |st: &mut AppState, drag: &mut Drag, tx: &mut Tx| match drag.phase {
                 Phase::Down => {
-                    st.tile_drag_idx = Some(idx);
-                    st.tile_dragged = false;
-                    st.drag_origin_cam = st.agents.get(idx).map(|a| a.camera);
-                    st.drag_is_primary = tx.button() == PointerButton::Primary;
-                    st.drag_is_pan = !st.drag_is_primary || tx.mods().shift;
+                    let is_primary = tx.button() == PointerButton::Primary;
+                    let action = if !is_primary || tx.mods().shift {
+                        DragAction::Pan
+                    } else {
+                        DragAction::Orbit
+                    };
+                    st.fleet.begin_tile_drag(idx, action, is_primary);
                     tx.live_only();
                 }
                 Phase::Move => {
-                    let moved = st.tile_dragged || drag.dx.hypot(drag.dy) > 4.0;
-                    if moved {
-                        st.tile_dragged = true;
-                        let is_pan = st.drag_is_pan;
-                        if let Some(origin) = st.drag_origin_cam
-                            && let Some(a) = st.agents.get_mut(idx)
-                        {
-                            a.user_moved_cam = true;
-                            if is_pan {
-                                a.camera_goal.pan_from(origin, drag.dx, drag.dy);
-                            } else {
-                                a.camera_goal.orbit_from(origin, drag.dx, drag.dy);
-                            }
-                            a.camera = a.camera_goal;
-                        }
+                    if st.fleet.move_drag(drag.dx, drag.dy) {
                         tx.live_only();
                     }
                 }
                 Phase::Up => {
-                    let was_active = st.tile_drag_idx == Some(idx);
-                    let was_dragged = st.tile_dragged;
-                    let was_primary = st.drag_is_primary;
-                    st.clear_drag();
-                    if was_active && !was_dragged && was_primary {
-                        st.expand(idx);
-                    } else {
+                    if !st.fleet.end_drag() {
                         tx.live_only();
                     }
                 }
@@ -516,24 +495,18 @@ fn agent_tile(idx: usize, agent: &AgentSlot, p: &Palette) -> El {
         )
         .on_wheel(move |st: &mut AppState, ev: WheelEvent, tx: &mut Tx| {
             let factor = (1.0 - ev.dy * 0.0035).clamp(0.72, 1.38);
-            if let Some(a) = st.agents.get_mut(idx) {
-                a.user_moved_cam = true;
-                a.camera_goal.zoom_by(factor);
-            }
+            st.fleet.zoom_agent(idx, factor);
             tx.live_only();
             true
         })
         .on_magnify(move |st: &mut AppState, ev: MagnifyEvent, tx: &mut Tx| {
             let factor = (1.0 / (1.0 + ev.delta).max(0.2)).clamp(0.70, 1.40);
-            if let Some(a) = st.agents.get_mut(idx) {
-                a.user_moved_cam = true;
-                a.camera_goal.zoom_by(factor);
-            }
+            st.fleet.zoom_agent(idx, factor);
             tx.live_only();
             true
         })
         .child(
-            rune::effect(TILE_SLOT_BASE + (idx as u32))
+            rune::effect(ViewSlot::Tile(idx).to_mark())
                 .key(format!("tile-fx-{}", agent.id))
                 .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)),
         )
@@ -598,9 +571,6 @@ fn expanded_view(idx: usize, agent: &AgentSlot, total: usize, p: &Palette) -> El
             .color(p.text_dim),
         );
 
-    let prev_idx = if idx == 0 { total - 1 } else { idx - 1 };
-    let next_idx = (idx + 1) % total.max(1);
-
     let mut dock = row()
         .pin(Some(16.0), None, None, Some(16.0))
         .items_center()
@@ -620,7 +590,9 @@ fn expanded_view(idx: usize, agent: &AgentSlot, total: usize, p: &Palette) -> El
                     .hover_fill(p.pill_hover)
                     .press_scale(0.94)
                     .motion(motion::SNAPPY)
-                    .on_press(move |st: &mut AppState| st.expand(prev_idx))
+                    .on_press(|st: &mut AppState| {
+                        st.fleet.apply_command(Command::FocusPrev);
+                    })
                     .child(text("‹").font(ts(13.0, 600.0)).color(p.text_dim)),
             )
             .child(
@@ -636,7 +608,9 @@ fn expanded_view(idx: usize, agent: &AgentSlot, total: usize, p: &Palette) -> El
                     .hover_fill(p.pill_hover)
                     .press_scale(0.94)
                     .motion(motion::SNAPPY)
-                    .on_press(move |st: &mut AppState| st.expand(next_idx))
+                    .on_press(|st: &mut AppState| {
+                        st.fleet.apply_command(Command::FocusNext);
+                    })
                     .child(text("›").font(ts(13.0, 600.0)).color(p.text_dim)),
             )
             .child(el().w(1.0).h(14.0).fill(p.pill_border));
@@ -657,9 +631,7 @@ fn expanded_view(idx: usize, agent: &AgentSlot, total: usize, p: &Palette) -> El
                 .press_scale(0.95)
                 .motion(motion::SNAPPY)
                 .on_press(|st: &mut AppState| {
-                    if let Some(a) = st.expanded_agent_mut() {
-                        a.fit_camera(true);
-                    }
+                    st.fleet.apply_command(Command::FitVisible);
                 })
                 .child(text("Fit").font(ts(11.0, 600.0)).color(p.accent)),
         );
@@ -686,56 +658,46 @@ fn expanded_view(idx: usize, agent: &AgentSlot, total: usize, p: &Palette) -> El
         .on_drag(
             |st: &mut AppState, drag: &mut Drag, tx: &mut Tx| match drag.phase {
                 Phase::Down => {
-                    if let Some(a) = st.expanded_agent_mut() {
-                        a.user_moved_cam = true;
-                    }
-                    st.drag_origin_cam = st.expanded_agent().map(|a| a.camera);
-                    st.drag_is_pan = tx.button() != PointerButton::Primary || tx.mods().shift;
+                    let action = if tx.button() != PointerButton::Primary || tx.mods().shift {
+                        DragAction::Pan
+                    } else {
+                        DragAction::Orbit
+                    };
+                    st.fleet.begin_expanded_drag(action);
                     tx.live_only();
                 }
                 Phase::Move => {
-                    let is_pan = st.drag_is_pan;
-                    if let Some(origin) = st.drag_origin_cam
-                        && let Some(agent) = st.expanded_agent_mut()
-                    {
-                        if is_pan {
-                            agent.camera_goal.pan_from(origin, drag.dx, drag.dy);
-                        } else {
-                            agent.camera_goal.orbit_from(origin, drag.dx, drag.dy);
-                        }
-                        agent.camera = agent.camera_goal;
+                    if st.fleet.move_drag(drag.dx, drag.dy) {
+                        tx.live_only();
                     }
-                    tx.live_only();
                 }
                 Phase::Up => {
-                    st.drag_origin_cam = None;
+                    st.fleet.end_drag();
+                    tx.live_only();
                 }
             },
         )
         .on_wheel(|st: &mut AppState, ev: WheelEvent, tx: &mut Tx| {
             let factor = (1.0 - ev.dy * 0.0035).clamp(0.72, 1.38);
-            if let Some(agent) = st.expanded_agent_mut() {
-                agent.user_moved_cam = true;
-                agent.camera_goal.zoom_by(factor);
+            if let Some(exp_idx) = st.fleet.expanded {
+                st.fleet.zoom_agent(exp_idx, factor);
             }
             tx.live_only();
             true
         })
         .on_magnify(|st: &mut AppState, ev: MagnifyEvent, tx: &mut Tx| {
             let factor = (1.0 / (1.0 + ev.delta).max(0.2)).clamp(0.70, 1.40);
-            if let Some(agent) = st.expanded_agent_mut() {
-                agent.user_moved_cam = true;
-                agent.camera_goal.zoom_by(factor);
+            if let Some(exp_idx) = st.fleet.expanded {
+                st.fleet.zoom_agent(exp_idx, factor);
             }
             tx.live_only();
             true
         })
-        .child(rune::effect(EXPANDED_SLOT).key("expanded-fx").pin(
-            Some(0.0),
-            Some(0.0),
-            Some(0.0),
-            Some(0.0),
-        ))
+        .child(
+            rune::effect(ViewSlot::Expanded.to_mark())
+                .key("expanded-fx")
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)),
+        )
         .child(top_left)
         .child(top_right)
         .child(dock)
@@ -751,10 +713,7 @@ fn cam_btn(label: &str, preset: CameraPreset, p: &Palette) -> El {
         .press_scale(0.95)
         .motion(motion::SNAPPY)
         .on_press(move |st: &mut AppState| {
-            st.turntable = false;
-            if let Some(agent) = st.expanded_agent_mut() {
-                agent.camera_goal.apply_preset(preset);
-            }
+            st.fleet.apply_command(Command::ApplyPreset(preset));
         })
         .child(text(label).font(ts(11.0, 500.0)).color(p.text_dim))
 }

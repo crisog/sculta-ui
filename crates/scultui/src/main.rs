@@ -1,3 +1,4 @@
+mod slots;
 mod state;
 mod ui;
 mod viewport3d;
@@ -9,7 +10,7 @@ use std::time::Duration;
 use rune::{App, AppSpec, Chrome, Key, KeyEvent, Titlebar, Tx, Waker};
 use scultui_core::spawn_watcher;
 
-use crate::state::{AgentStatus, AppState, RenderMode, WatchConfig};
+use crate::state::{AppState, Command, RenderMode, WatchConfig};
 use crate::viewport3d::ScultaViewportCompositor;
 
 fn default_sessions_dir() -> PathBuf {
@@ -29,25 +30,36 @@ fn detect_watch_config() -> WatchConfig {
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--watch-dir" => {
-                if let Some(p) = args.get(i + 1) {
+            "--watch-dir" => match args.get(i + 1) {
+                Some(p) if !p.starts_with('-') => {
                     dir = Some(PathBuf::from(p));
                     i += 1;
                 }
-            }
-            "--mcp-log" | "--watch" => {
-                if let Some(p) = args.get(i + 1) {
+                _ => eprintln!("scultui: --watch-dir requires a directory path"),
+            },
+            flag @ ("--mcp-log" | "--watch") => match args.get(i + 1) {
+                Some(p) if !p.starts_with('-') => {
                     files.push(PathBuf::from(p));
                     i += 1;
                 }
-            }
+                _ => eprintln!("scultui: {flag} requires a file path"),
+            },
             other => {
                 if let Some(p) = other.strip_prefix("--watch-dir=") {
-                    dir = Some(PathBuf::from(p));
-                } else if let Some(p) = other.strip_prefix("--mcp-log=") {
-                    files.push(PathBuf::from(p));
-                } else if let Some(p) = other.strip_prefix("--watch=") {
-                    files.push(PathBuf::from(p));
+                    if !p.is_empty() {
+                        dir = Some(PathBuf::from(p));
+                    } else {
+                        eprintln!("scultui: --watch-dir= requires a directory path");
+                    }
+                } else if let Some(p) = other
+                    .strip_prefix("--mcp-log=")
+                    .or_else(|| other.strip_prefix("--watch="))
+                {
+                    if !p.is_empty() {
+                        files.push(PathBuf::from(p));
+                    } else {
+                        eprintln!("scultui: watch file flag requires a non-empty path");
+                    }
                 }
             }
         }
@@ -76,25 +88,6 @@ fn detect_watch_config() -> WatchConfig {
     WatchConfig::Directory(default_sessions_dir())
 }
 
-fn build_initial_state(watch: WatchConfig) -> AppState {
-    AppState {
-        watch,
-        agents: Vec::new(),
-        expanded: None,
-        render_mode: RenderMode::ShadedEdges,
-        show_grid: true,
-        turntable: true,
-        clock_secs: 0.0,
-        drag_origin_cam: None,
-        drag_is_pan: false,
-        drag_is_primary: false,
-        tile_drag_idx: None,
-        tile_dragged: false,
-        rx: None,
-        watcher: None,
-    }
-}
-
 fn setup(s: &mut AppState, waker: Waker) {
     let (tx, rx) = mpsc::sync_channel(64);
     s.rx = Some(rx);
@@ -102,10 +95,8 @@ fn setup(s: &mut AppState, waker: Waker) {
 }
 
 fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
-    s.clock_secs = t;
     let mut changed = false;
 
-    // Drain live filesystem / MCP journal events.
     let mut pending = Vec::new();
     if let Some(rx) = &s.rx {
         while let Ok(ev) = rx.try_recv() {
@@ -113,142 +104,42 @@ fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
         }
     }
     for ev in pending {
-        s.apply_watcher_event(ev);
+        s.fleet.apply_watcher_event(ev, t);
         changed = true;
     }
 
-    // Advance any active session replay.
-    let expanded = s.expanded;
-    let mut any_replaying = false;
-    for (i, agent) in s.agents.iter_mut().enumerate() {
-        if let Some(cursor) = agent.replay_cursor {
-            if cursor < agent.history.len() {
-                any_replaying = true;
-                match agent.replay_next_t {
-                    None => {
-                        agent.replay_next_t = Some(t + 0.55 + (i as f64) * 0.08);
-                    }
-                    Some(next_t) if t >= next_t => {
-                        let frame = agent.history[cursor].clone();
-                        agent.present_frame(&frame, expanded == Some(i));
-                        if cursor + 1 < agent.history.len() {
-                            agent.replay_cursor = Some(cursor + 1);
-                            agent.replay_next_t = Some(t + 0.65);
-                        } else {
-                            agent.replay_cursor = None;
-                            agent.replay_next_t = None;
-                        }
-                        changed = true;
-                    }
-                    Some(_) => {}
-                }
-            } else {
-                agent.replay_cursor = None;
-                agent.replay_next_t = None;
-            }
-        }
+    let outcome = s.fleet.tick(t);
+    if outcome.changed {
+        changed = true;
     }
-    if any_replaying {
-        tx.wake_after(Duration::from_millis(60));
-    }
-
-    // Transition quiet `Working` agents to `Idle` after 10 seconds without new MCP calls.
-    let mut any_cooling = false;
-    for agent in &mut s.agents {
-        if agent.status == AgentStatus::Working && agent.replay_cursor.is_none() {
-            if t - agent.last_event_t >= 10.0 {
-                agent.status = AgentStatus::Idle;
-                changed = true;
-            } else {
-                any_cooling = true;
-            }
-        }
-    }
-    if any_cooling {
-        tx.wake_after(Duration::from_secs(1));
+    if let Some(delay) = outcome.next_wake_secs {
+        tx.wake_after(Duration::from_secs_f64(delay));
     }
 
     changed
 }
 
-fn on_key(s: &mut AppState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+fn key_to_command(ev: &KeyEvent) -> Option<Command> {
     match &ev.key {
-        Key::Escape => {
-            if s.expanded.is_some() {
-                s.collapse();
-                true
-            } else {
-                false
-            }
-        }
-        Key::Left => {
-            if let Some(idx) = s.expanded
-                && !s.agents.is_empty()
-            {
-                let prev = if idx == 0 {
-                    s.agents.len() - 1
-                } else {
-                    idx - 1
-                };
-                s.expand(prev);
-                return true;
-            }
-            false
-        }
-        Key::Right => {
-            if let Some(idx) = s.expanded
-                && !s.agents.is_empty()
-            {
-                let next = (idx + 1) % s.agents.len();
-                s.expand(next);
-                return true;
-            }
-            false
-        }
+        Key::Escape => Some(Command::Collapse),
+        Key::Left => Some(Command::FocusPrev),
+        Key::Right => Some(Command::FocusNext),
         Key::Text(ch) => match ch.as_str() {
-            "1" => {
-                s.render_mode = RenderMode::Shaded;
-                true
-            }
-            "2" => {
-                s.render_mode = RenderMode::ShadedEdges;
-                true
-            }
-            "3" => {
-                s.render_mode = RenderMode::Wireframe;
-                true
-            }
-            "4" => {
-                s.render_mode = RenderMode::XRay;
-                true
-            }
-            "g" | "G" => {
-                s.show_grid = !s.show_grid;
-                true
-            }
-            "r" | "R" => {
-                s.turntable = !s.turntable;
-                if s.turntable {
-                    for a in &mut s.agents {
-                        a.user_moved_cam = false;
-                    }
-                }
-                true
-            }
-            "f" | "F" => {
-                if let Some(a) = s.expanded_agent_mut() {
-                    a.fit_camera(true);
-                } else {
-                    for a in &mut s.agents {
-                        a.fit_camera(false);
-                    }
-                }
-                true
-            }
-            _ => false,
+            "1" => Some(Command::SetRenderMode(RenderMode::Shaded)),
+            "2" => Some(Command::SetRenderMode(RenderMode::ShadedEdges)),
+            "3" => Some(Command::SetRenderMode(RenderMode::Wireframe)),
+            "4" => Some(Command::SetRenderMode(RenderMode::XRay)),
+            "g" | "G" => Some(Command::ToggleGrid),
+            "r" | "R" => Some(Command::ToggleOrbit),
+            "f" | "F" => Some(Command::FitVisible),
+            _ => None,
         },
-        _ => false,
+        _ => None,
     }
+}
+
+fn on_key(s: &mut AppState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+    key_to_command(ev).is_some_and(|cmd| s.fleet.apply_command(cmd))
 }
 
 fn main() {
@@ -258,11 +149,10 @@ fn main() {
         title: "Scultui",
         size: (1440.0, 860.0),
         min_size: Some((900.0, 560.0)),
-        init: || build_initial_state(WatchConfig::Directory(default_sessions_dir())),
+        init: || AppState::new(detect_watch_config()),
         view: ui::view,
         scenes: &[("empty", |s| {
-            s.agents.clear();
-            s.expanded = None;
+            s.fleet.clear();
         })],
         setup: Some(setup),
         poll: Some(poll),
@@ -270,7 +160,7 @@ fn main() {
         ..AppSpec::without_init("Scultui", (1440.0, 860.0), ui::view)
     };
 
-    App::new_with(spec, move || build_initial_state(watch))
+    App::new_with(spec, move || AppState::new(watch))
         .compositor(ScultaViewportCompositor::default())
         .titlebar(Titlebar::new(ui::TITLEBAR_H))
         .chrome(Chrome {

@@ -2,7 +2,7 @@ use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::camera::CameraState;
+use crate::camera::{CameraState, Framing};
 use crate::geometry::MeshBundle;
 
 pub const MAX_AGENT_HISTORY: usize = 128;
@@ -39,6 +39,36 @@ impl AgentStatus {
     }
 }
 
+/// Replay state machine for an agent's recorded session history.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Playback {
+    Live,
+    /// Replay started outside a clock tick; armed with a real deadline on the next `tick(now)`.
+    Pending {
+        next_frame: usize,
+    },
+    /// Advancing to `next_frame` at `deadline` seconds.
+    Scheduled {
+        next_frame: usize,
+        deadline: f64,
+    },
+}
+
+impl Playback {
+    pub fn is_playing(self) -> bool {
+        !matches!(self, Self::Live)
+    }
+
+    fn shift_after_pop_front(&mut self) {
+        match self {
+            Self::Live => {}
+            Self::Pending { next_frame } | Self::Scheduled { next_frame, .. } => {
+                *next_frame = next_frame.saturating_sub(1);
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct RecordedFrame {
     pub rev: u64,
@@ -66,8 +96,7 @@ pub struct AgentSlot {
     pub user_moved_cam: bool,
     pub last_event_t: f64,
     pub history: VecDeque<RecordedFrame>,
-    pub replay_cursor: Option<usize>,
-    pub replay_next_t: Option<f64>,
+    pub playback: Playback,
 }
 
 impl AgentSlot {
@@ -101,16 +130,15 @@ impl AgentSlot {
             user_moved_cam: false,
             last_event_t: now,
             history: VecDeque::new(),
-            replay_cursor: None,
-            replay_next_t: None,
+            playback: Playback::Live,
         }
     }
 
-    pub fn apply_frame(&mut self, frame: RecordedFrame, now: f64, is_expanded: bool) {
+    pub fn apply_frame(&mut self, frame: RecordedFrame, now: f64, framing: Framing) {
         self.history.push_back(frame.clone());
         self.evict_history_to_budget(MAX_AGENT_HISTORY, MAX_HISTORY_BYTES);
-        if self.replay_cursor.is_none() {
-            self.present_frame(&frame, is_expanded);
+        if !self.playback.is_playing() {
+            self.present_frame(&frame, framing);
         }
         self.last_event_t = now;
     }
@@ -133,13 +161,11 @@ impl AgentSlot {
             && (self.history.len() > max_frames || self.retained_history_bytes() > max_bytes)
         {
             self.history.pop_front();
-            if let Some(cursor) = self.replay_cursor.as_mut() {
-                *cursor = cursor.saturating_sub(1);
-            }
+            self.playback.shift_after_pop_front();
         }
     }
 
-    pub fn present_frame(&mut self, frame: &RecordedFrame, is_expanded: bool) {
+    pub fn present_frame(&mut self, frame: &RecordedFrame, framing: Framing) {
         self.rev = frame.rev;
         self.step_label = frame.step_label.clone();
         self.last_ms = frame.elapsed_ms;
@@ -153,9 +179,8 @@ impl AgentSlot {
         }
 
         if has_geo && !self.user_moved_cam {
-            let fill = if is_expanded { 0.78 } else { 0.72 };
             self.camera_goal
-                .fit_bounds(bounds.0, bounds.1, self.last_aspect, fill);
+                .fit_bounds(bounds.0, bounds.1, self.last_aspect, framing.fill());
             if !self.has_fitted {
                 self.camera = self.camera_goal;
                 self.has_fitted = true;
@@ -165,8 +190,7 @@ impl AgentSlot {
 
     pub fn reset_session(&mut self, now: f64) {
         self.history.clear();
-        self.replay_cursor = None;
-        self.replay_next_t = None;
+        self.playback = Playback::Live;
         self.rev = 0;
         self.status = AgentStatus::Connecting;
         self.step_label = "Session restarted".to_string();
@@ -177,30 +201,28 @@ impl AgentSlot {
         self.last_event_t = now;
     }
 
-    pub fn fit_camera(&mut self, is_expanded: bool) {
+    pub fn fit_camera(&mut self, framing: Framing) {
         self.user_moved_cam = false;
         if self.mesh.total_tris > 0 {
-            let fill = if is_expanded { 0.78 } else { 0.72 };
             self.camera_goal.fit_bounds(
                 self.mesh.bounds_min,
                 self.mesh.bounds_max,
                 self.last_aspect,
-                fill,
+                framing.fill(),
             );
         }
     }
 
-    pub fn sync_aspect(&mut self, aspect: f32, is_expanded: bool) {
+    pub fn sync_aspect(&mut self, aspect: f32, framing: Framing) {
         let clamped = aspect.clamp(0.35, 3.5);
         if (self.last_aspect - clamped).abs() > 0.02 {
             self.last_aspect = clamped;
             if self.mesh.total_tris > 0 && !self.user_moved_cam {
-                let fill = if is_expanded { 0.78 } else { 0.72 };
                 self.camera_goal.fit_bounds(
                     self.mesh.bounds_min,
                     self.mesh.bounds_max,
                     clamped,
-                    fill,
+                    framing.fill(),
                 );
                 if !self.has_fitted {
                     self.camera = self.camera_goal;
@@ -209,12 +231,38 @@ impl AgentSlot {
             }
         }
     }
+
+    /// Advances turntable orbit and exponential camera damping for one frame.
+    /// Returns `true` if the camera moved and another animation frame is needed.
+    pub fn tick_camera(
+        &mut self,
+        slot_idx: usize,
+        dt: f32,
+        turntable: bool,
+        dragged: bool,
+    ) -> bool {
+        let mut animating = false;
+        if turntable && !dragged && !self.user_moved_cam {
+            let speed = 0.85 + ((slot_idx % 4) as f32) * 0.12;
+            let step = dt * 0.36 * speed;
+            self.camera_goal.yaw += step;
+            self.camera.yaw += step;
+            animating = true;
+        }
+        if dragged {
+            self.camera = self.camera_goal;
+        } else if self.camera.damp_toward(self.camera_goal, dt) {
+            animating = true;
+        }
+        animating
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::geometry::Vertex3D;
     use bytemuck::Zeroable;
+
+    use crate::geometry::Vertex3D;
 
     use super::*;
 
@@ -235,22 +283,27 @@ mod tests {
     #[test]
     fn history_evicts_by_byte_budget_dedups_arcs_and_adjusts_cursor() {
         let mut slot = AgentSlot::new("a".into(), "A".into(), "a".into(), 0, 0.0);
-        // Each frame has 1,000 Vertex3D = 56,000 bytes.
         for r in 1..=5 {
             slot.history.push_back(synthetic_frame(r, 1_000));
         }
-        // Duplicate an Arc-shared mesh (must NOT double-count retained bytes).
         let shared = slot.history.back().unwrap().clone();
         slot.history.push_back(shared);
-        slot.replay_cursor = Some(4);
+        slot.playback = Playback::Scheduled {
+            next_frame: 4,
+            deadline: 1.0,
+        };
 
         slot.evict_history_to_budget(128, 120_000);
-        // Unique meshes left: rev 4 (56 KB) + rev 5 (56 KB, shared by last two frames) = 112 KB <= 120 KB.
         assert_eq!(slot.history.len(), 3);
         assert_eq!(slot.history.front().unwrap().rev, 4);
-        assert_eq!(slot.replay_cursor, Some(1));
+        assert_eq!(
+            slot.playback,
+            Playback::Scheduled {
+                next_frame: 1,
+                deadline: 1.0
+            }
+        );
 
-        // Even an oversized single latest frame is never evicted down to 0 frames.
         slot.evict_history_to_budget(128, 1);
         assert_eq!(slot.history.len(), 1);
     }
