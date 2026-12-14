@@ -31,7 +31,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --out)
-      if [[ $# -lt 2 || -z "$2" ]]; then
+      if [[ $# -lt 2 || -z "$2" || "$2" == -* ]]; then
         echo "error: --out requires a non-empty directory path" >&2
         exit 1
       fi
@@ -65,26 +65,37 @@ fi
 BIN="$ROOT/target/release/scultui"
 PLIST="$ROOT/packaging/macos/Info.plist"
 ICON="$ROOT/packaging/macos/AppIcon.icns"
+LICENSE_FILE="$ROOT/LICENSE"
+NOTICES_FILE="$ROOT/packaging/macos/THIRD_PARTY_NOTICES.txt"
 
-for required in "$BIN" "$PLIST" "$ICON"; do
+for required in "$BIN" "$PLIST" "$ICON" "$LICENSE_FILE" "$NOTICES_FILE"; do
   if [[ ! -f "$required" ]]; then
     echo "error: missing required file: $required" >&2
     exit 1
   fi
 done
 
+mkdir -p "$OUT_DIR"
+STAGE_DIR="$(mktemp -d "${OUT_DIR%/}/.scultui-stage.XXXXXX")"
+trap 'rm -rf "$STAGE_DIR"' EXIT
+
+STAGE_APP="$STAGE_DIR/Scultui.app"
+mkdir -p "$STAGE_APP/Contents/MacOS" "$STAGE_APP/Contents/Resources"
+
+cp "$BIN" "$STAGE_APP/Contents/MacOS/scultui"
+chmod +x "$STAGE_APP/Contents/MacOS/scultui"
+cp "$PLIST" "$STAGE_APP/Contents/Info.plist"
+cp "$ICON" "$STAGE_APP/Contents/Resources/AppIcon.icns"
+cp "$LICENSE_FILE" "$STAGE_APP/Contents/Resources/LICENSE"
+cp "$NOTICES_FILE" "$STAGE_APP/Contents/Resources/THIRD_PARTY_NOTICES.txt"
+
+plutil -lint "$STAGE_APP/Contents/Info.plist" >/dev/null
+codesign --force --deep --sign "${CODESIGN_IDENTITY:--}" "$STAGE_APP"
+codesign --verify --deep --strict "$STAGE_APP"
+
 APP="$OUT_DIR/Scultui.app"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-
-cp "$BIN" "$APP/Contents/MacOS/scultui"
-chmod +x "$APP/Contents/MacOS/scultui"
-cp "$PLIST" "$APP/Contents/Info.plist"
-cp "$ICON" "$APP/Contents/Resources/AppIcon.icns"
-
-plutil -lint "$APP/Contents/Info.plist" >/dev/null
-codesign --force --deep --sign "${CODESIGN_IDENTITY:--}" "$APP"
-codesign --verify --deep --strict "$APP"
+mv "$STAGE_APP" "$APP"
 
 echo "Bundled: $APP"
 
