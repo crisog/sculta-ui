@@ -5,17 +5,17 @@
 Scultui turns a quiet directory of agent sessions into a live wall of hardware-accelerated 3D viewports. There are no tool-call sidebars, property panels, or modeling controls—just fluid visual awareness across every agent working at once.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/crisog/sculta-ui/2615428f411bf7a0977beafc2c7fd28b345e6fb5/scultui/wall_10_agents.png" alt="Scultui monitoring 10 parallel Sculta agents in a 5x2 Metal wall" width="100%" />
+  <img src="https://raw.githubusercontent.com/crisog/sculta-ui/47a8698ff6323f306b28bcba67fc7dc6bf8f48c4/scultui/wall_10_agents.png" alt="Scultui monitoring 10 parallel Sculta agents in a 5x2 Metal wall" width="100%" />
 </p>
 
 <p align="center">
-  <a href="https://raw.githubusercontent.com/crisog/sculta-ui/2615428f411bf7a0977beafc2c7fd28b345e6fb5/scultui/scultui_demo.mp4">
-    <img src="https://raw.githubusercontent.com/crisog/sculta-ui/2615428f411bf7a0977beafc2c7fd28b345e6fb5/scultui/scultui_demo.gif" alt="Scultui walkthrough: live arrival, visualization toggles, direct tile orbit and zoom, and full-screen inspection" width="100%" />
+  <a href="https://raw.githubusercontent.com/crisog/sculta-ui/47a8698ff6323f306b28bcba67fc7dc6bf8f48c4/scultui/scultui_demo.mp4">
+    <img src="https://raw.githubusercontent.com/crisog/sculta-ui/47a8698ff6323f306b28bcba67fc7dc6bf8f48c4/scultui/scultui_demo.gif" alt="Scultui walkthrough: live arrival, visualization toggles, direct tile orbit and zoom, and full-screen inspection" width="100%" />
   </a>
 </p>
 
 <p align="center">
-  <sub>Full walkthrough — click the preview above for the <a href="https://raw.githubusercontent.com/crisog/sculta-ui/2615428f411bf7a0977beafc2c7fd28b345e6fb5/scultui/scultui_demo.mp4">30 fps MP4</a></sub>
+  <sub>Full walkthrough — click the preview above for the <a href="https://raw.githubusercontent.com/crisog/sculta-ui/47a8698ff6323f306b28bcba67fc7dc6bf8f48c4/scultui/scultui_demo.mp4">120 fps MP4</a></sub>
 </p>
 
 ---
@@ -39,22 +39,22 @@ Scultui turns a quiet directory of agent sessions into a live wall of hardware-a
 - **In-process deterministic replay:** Links `sculta-core` and `sculta-lang` directly inside the app rather than shelling out to export subprocesses, replaying live `sculta-mcp` JSONL journals and `.sculta` scripts with cached geometry across read-only calls.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/crisog/sculta-ui/2615428f411bf7a0977beafc2c7fd28b345e6fb5/scultui/wall_cad.png" alt="Multi-agent wall in CAD mode mixing metre- and centimetre-scale models" width="49%" />
-  <img src="https://raw.githubusercontent.com/crisog/sculta-ui/2615428f411bf7a0977beafc2c7fd28b345e6fb5/scultui/wall_xray.png" alt="Multi-agent wall in X-Ray mode showing internal cavities and feature edges" width="49%" />
+  <img src="https://raw.githubusercontent.com/crisog/sculta-ui/47a8698ff6323f306b28bcba67fc7dc6bf8f48c4/scultui/wall_cad.png" alt="Multi-agent wall in CAD mode mixing metre- and centimetre-scale models" width="49%" />
+  <img src="https://raw.githubusercontent.com/crisog/sculta-ui/47a8698ff6323f306b28bcba67fc7dc6bf8f48c4/scultui/wall_xray.png" alt="Multi-agent wall in X-Ray mode showing internal cavities and feature edges" width="49%" />
 </p>
 <p align="center">
-  <img src="https://raw.githubusercontent.com/crisog/sculta-ui/2615428f411bf7a0977beafc2c7fd28b345e6fb5/scultui/expanded.png" alt="Expanded single-agent inspection with camera presets and live geometry metrics" width="49%" />
-  <img src="https://raw.githubusercontent.com/crisog/sculta-ui/2615428f411bf7a0977beafc2c7fd28b345e6fb5/scultui/empty.png" alt="Minimalist empty listening state waiting for live Sculta sessions" width="49%" />
+  <img src="https://raw.githubusercontent.com/crisog/sculta-ui/47a8698ff6323f306b28bcba67fc7dc6bf8f48c4/scultui/expanded.png" alt="Expanded single-agent inspection with camera presets and live geometry metrics" width="49%" />
+  <img src="https://raw.githubusercontent.com/crisog/sculta-ui/47a8698ff6323f306b28bcba67fc7dc6bf8f48c4/scultui/empty.png" alt="Minimalist empty listening state waiting for live Sculta sessions" width="49%" />
 </p>
 
 <p align="center">
-  <a href="https://raw.githubusercontent.com/crisog/sculta-ui/2615428f411bf7a0977beafc2c7fd28b345e6fb5/scultui/scultui_tile_controls.mp4">
-    <img src="https://raw.githubusercontent.com/crisog/sculta-ui/2615428f411bf7a0977beafc2c7fd28b345e6fb5/scultui/scultui_tile_controls.gif" alt="Direct per-tile drag orbit, hover scroll zoom, and click to expand" width="100%" />
+  <a href="https://raw.githubusercontent.com/crisog/sculta-ui/47a8698ff6323f306b28bcba67fc7dc6bf8f48c4/scultui/scultui_tile_controls.mp4">
+    <img src="https://raw.githubusercontent.com/crisog/sculta-ui/47a8698ff6323f306b28bcba67fc7dc6bf8f48c4/scultui/scultui_tile_controls.gif" alt="Direct per-tile drag orbit, hover scroll zoom, and click to expand" width="100%" />
   </a>
 </p>
 
 <p align="center">
-  <sub>Per-tile drag-orbit, hover-scroll zoom, and click-to-expand — click for the <a href="https://raw.githubusercontent.com/crisog/sculta-ui/2615428f411bf7a0977beafc2c7fd28b345e6fb5/scultui/scultui_tile_controls.mp4">30 fps MP4</a></sub>
+  <sub>Per-tile drag-orbit, hover-scroll zoom, and click-to-expand — click for the <a href="https://raw.githubusercontent.com/crisog/sculta-ui/47a8698ff6323f306b28bcba67fc7dc6bf8f48c4/scultui/scultui_tile_controls.mp4">120 fps MP4</a></sub>
 </p>
 
 ---
@@ -71,9 +71,10 @@ Measured in release mode on macOS (Apple Silicon virtual 6-core host, 14 GB RAM,
 | **Single character (`Ivo`, 118 parts · 81k tris)** | 1 | **0.530 ms** | 0.812 ms | **0 / 120** | 150 MB |
 | **3-agent mixed wall (`Beacon` + `Ivo` + `Mara`)** | 3 | **0.546 ms** | 0.858 ms | **0 / 120** | 220 MB |
 | **10-agent 5×2 wall (all orbiting simultaneously)** | 10 | **0.189 ms** | 2.930 ms | **0 / 168** | 459 MB |
+| **3-agent wall at 120 fps (8.33 ms ProMotion budget)** | 3 | **0.193 ms** | 0.520 ms | **0 / 1,055** | — |
 
 - **Metal GPU initialization:** `6.0–10.5 ms` cold start (`5.6–15.1 ms` first frame).
-- **Zero dropped frames:** `0` frames over the 16.67 ms (60 fps) budget across all four workloads after the initial frame.
+- **Zero dropped frames:** `0` frames over budget across all five workloads after the initial frame, including locked 120 fps (8.33 ms budget).
 - **No external runtime dependencies:** Single self-contained Apple Silicon binary linking `rune` and Sculta's Rust kernel directly (no Electron, Chromium, or Python runtime).
 
 ---
