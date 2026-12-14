@@ -1,7 +1,7 @@
+mod render;
 mod slots;
 mod state;
 mod ui;
-mod viewport3d;
 
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -10,8 +10,8 @@ use std::time::Duration;
 use rune::{App, AppSpec, Chrome, Key, KeyEvent, Titlebar, Tx, Waker};
 use scultui_core::spawn_watcher;
 
+use crate::render::ScultaViewportCompositor;
 use crate::state::{AppState, Command, RenderMode, WatchConfig};
-use crate::viewport3d::ScultaViewportCompositor;
 
 fn default_sessions_dir() -> PathBuf {
     if let Ok(home) = std::env::var("HOME")
