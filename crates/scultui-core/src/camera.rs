@@ -7,6 +7,21 @@ pub enum RenderMode {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Framing {
+    Tile,
+    Focus,
+}
+
+impl Framing {
+    pub fn fill(self) -> f32 {
+        match self {
+            Self::Tile => 0.72,
+            Self::Focus => 0.78,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CameraPreset {
     Iso,
     Front,

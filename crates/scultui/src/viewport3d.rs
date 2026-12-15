@@ -5,12 +5,8 @@ use bytemuck::{Pod, Zeroable};
 use rune::compose::{Compositor, DeviceKey, Frame};
 use scultui_core::{build_ground_grid, build_view_proj, mul_mat4};
 
+use crate::slots::ViewSlot;
 use crate::state::{AppState, LineVertex, MeshBundle, RenderMode, Vertex3D};
-
-/// Base mark for grid tile `i`: `TILE_SLOT_BASE + i as u32`.
-pub const TILE_SLOT_BASE: u32 = 100;
-/// Mark for the full-screen expanded agent viewport.
-pub const EXPANDED_SLOT: u32 = 1000;
 
 const SAMPLE_COUNT: u32 = 4;
 
@@ -778,55 +774,26 @@ impl Compositor<AppState> for ScultaViewportCompositor {
             self.gpu = Some(GpuFleetRenderer::new(f.device, f.queue, f.device_key()));
         }
 
-        // Gather all visible effect slots in this frame and sync each agent's tile aspect ratio.
-        let visible_slots: Vec<(u32, [f32; 4])> =
-            f.effect_slots().map(|s| (s.mark, s.rect)).collect();
+        // Gather all visible effect slots and sync each agent's viewport aspect ratio.
+        let visible_slots: Vec<(ViewSlot, u32, [f32; 4])> = f
+            .effect_slots()
+            .filter_map(|s| ViewSlot::from_mark(s.mark).map(|slot| (slot, s.mark, s.rect)))
+            .collect();
 
-        for &(mark, rect) in &visible_slots {
-            let agent_idx = if mark == EXPANDED_SLOT {
-                f.rt.state.expanded
-            } else if mark >= TILE_SLOT_BASE {
-                let idx = (mark - TILE_SLOT_BASE) as usize;
-                (idx < f.rt.state.agents.len()).then_some(idx)
-            } else {
-                None
-            };
-            if let Some(idx) = agent_idx {
+        for &(slot, _, rect) in &visible_slots {
+            if let Some(idx) = slot.resolve_agent_index(&f.rt.state.fleet) {
                 let w = rect[2].max(64.0);
                 let h = rect[3].max(64.0);
-                let is_exp = mark == EXPANDED_SLOT;
-                f.rt.state.agents[idx].sync_aspect(w / h, is_exp);
+                f.rt.state.fleet.agents[idx].sync_aspect(w / h, slot.framing());
             }
         }
 
-        // Smoothly damp each agent's camera toward its target + advance gentle turntable orbit.
-        let dt = (f.dt as f32).clamp(0.0, 0.1);
-        let dragging = f.rt.state.drag_origin_cam.is_some();
-        let tile_drag_idx = f.rt.state.tile_drag_idx;
-        let expanded_idx = f.rt.state.expanded;
-        let mut any_camera_moving = false;
-        let mut any_turntable = false;
+        // Advance turntable rotation & camera damping via the pure Fleet state machine.
+        self.animating_flag = f.rt.state.fleet.tick_cameras(f.dt as f32);
 
-        for (i, agent) in f.rt.state.agents.iter_mut().enumerate() {
-            let is_dragged_here = tile_drag_idx == Some(i) || (dragging && expanded_idx == Some(i));
-            if f.rt.state.turntable && !is_dragged_here && !agent.user_moved_cam {
-                let speed = 0.85 + ((i % 4) as f32) * 0.12;
-                let step = dt * 0.36 * speed;
-                agent.camera_goal.yaw += step;
-                agent.camera.yaw += step;
-                any_turntable = true;
-            }
-            if is_dragged_here {
-                agent.camera = agent.camera_goal;
-            } else if agent.camera.damp_toward(agent.camera_goal, dt) {
-                any_camera_moving = true;
-            }
-        }
-        self.animating_flag = any_turntable || any_camera_moving || f.rt.state.is_replaying();
-
-        let render_mode = f.rt.state.render_mode;
-        let show_grid = f.rt.state.show_grid;
-        let clock_secs = f.rt.state.clock_secs as f32;
+        let render_mode = f.rt.state.fleet.render_mode;
+        let show_grid = f.rt.state.fleet.show_grid;
+        let clock_secs = f.rt.state.fleet.clock_secs as f32;
         let mode_f = match render_mode {
             RenderMode::Shaded => 0.0,
             RenderMode::ShadedEdges => 1.0,
@@ -836,21 +803,15 @@ impl Compositor<AppState> for ScultaViewportCompositor {
 
         if let Some(gpu) = self.gpu.as_mut() {
             gpu.meshes
-                .retain(|id, _| f.rt.state.agents.iter().any(|a| a.id == *id));
+                .retain(|id, _| f.rt.state.fleet.agents.iter().any(|a| a.id == *id));
             gpu.slots
-                .retain(|mark, _| visible_slots.iter().any(|(m, _)| m == mark));
+                .retain(|mark, _| visible_slots.iter().any(|&(_, m, _)| m == *mark));
 
-            for (mark, rect) in visible_slots {
-                let agent_idx = if mark == EXPANDED_SLOT {
-                    f.rt.state.expanded
-                } else if mark >= TILE_SLOT_BASE {
-                    let idx = (mark - TILE_SLOT_BASE) as usize;
-                    (idx < f.rt.state.agents.len()).then_some(idx)
-                } else {
-                    None
+            for (slot, mark, rect) in visible_slots {
+                let Some(idx) = slot.resolve_agent_index(&f.rt.state.fleet) else {
+                    continue;
                 };
-                let Some(idx) = agent_idx else { continue };
-                let agent = &f.rt.state.agents[idx];
+                let agent = &f.rt.state.fleet.agents[idx];
                 let w = (rect[2].round() as u32).max(64);
                 let h = (rect[3].round() as u32).max(64);
 

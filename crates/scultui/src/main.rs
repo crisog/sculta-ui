@@ -1,3 +1,4 @@
+mod slots;
 mod state;
 mod ui;
 mod viewport3d;
@@ -9,7 +10,7 @@ use std::time::Duration;
 use rune::{App, AppSpec, Chrome, Key, KeyEvent, Titlebar, Tx, Waker};
 use scultui_core::spawn_watcher;
 
-use crate::state::{AgentStatus, AppState, RenderMode, WatchConfig};
+use crate::state::{AppState, Command, RenderMode, WatchConfig};
 use crate::viewport3d::ScultaViewportCompositor;
 
 fn default_sessions_dir() -> PathBuf {
@@ -21,33 +22,70 @@ fn default_sessions_dir() -> PathBuf {
     PathBuf::from("/tmp/sculta-sessions")
 }
 
-fn detect_watch_config() -> WatchConfig {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+fn is_watch_flag(arg: &str) -> bool {
+    matches!(arg, "--watch-dir" | "--mcp-log" | "--watch")
+        || arg.starts_with("--watch-dir=")
+        || arg.starts_with("--mcp-log=")
+        || arg.starts_with("--watch=")
+}
+
+fn parse_watch_config<I, S>(
+    args: I,
+    env_watch_dir: Option<&str>,
+    env_mcp_log: Option<&str>,
+    default_dir: PathBuf,
+) -> (WatchConfig, Vec<String>)
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let args: Vec<String> = args.into_iter().map(|s| s.as_ref().to_string()).collect();
     let mut dir: Option<PathBuf> = None;
     let mut files: Vec<PathBuf> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
 
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--watch-dir" => {
-                if let Some(p) = args.get(i + 1) {
+            "--watch-dir" => match args.get(i + 1).map(String::as_str) {
+                Some(p) if !p.is_empty() && !is_watch_flag(p) => {
                     dir = Some(PathBuf::from(p));
                     i += 1;
                 }
-            }
-            "--mcp-log" | "--watch" => {
-                if let Some(p) = args.get(i + 1) {
+                Some("") => {
+                    warnings
+                        .push("scultui: --watch-dir requires a non-empty directory path".into());
+                    i += 1;
+                }
+                _ => warnings.push("scultui: --watch-dir requires a directory path".into()),
+            },
+            flag @ ("--mcp-log" | "--watch") => match args.get(i + 1).map(String::as_str) {
+                Some(p) if !p.is_empty() && !is_watch_flag(p) => {
                     files.push(PathBuf::from(p));
                     i += 1;
                 }
-            }
+                Some("") => {
+                    warnings.push(format!("scultui: {flag} requires a non-empty file path"));
+                    i += 1;
+                }
+                _ => warnings.push(format!("scultui: {flag} requires a file path")),
+            },
             other => {
                 if let Some(p) = other.strip_prefix("--watch-dir=") {
-                    dir = Some(PathBuf::from(p));
-                } else if let Some(p) = other.strip_prefix("--mcp-log=") {
-                    files.push(PathBuf::from(p));
-                } else if let Some(p) = other.strip_prefix("--watch=") {
-                    files.push(PathBuf::from(p));
+                    if !p.is_empty() {
+                        dir = Some(PathBuf::from(p));
+                    } else {
+                        warnings.push("scultui: --watch-dir= requires a directory path".into());
+                    }
+                } else if let Some(p) = other
+                    .strip_prefix("--mcp-log=")
+                    .or_else(|| other.strip_prefix("--watch="))
+                {
+                    if !p.is_empty() {
+                        files.push(PathBuf::from(p));
+                    } else {
+                        warnings.push("scultui: watch file flag requires a non-empty path".into());
+                    }
                 }
             }
         }
@@ -55,44 +93,34 @@ fn detect_watch_config() -> WatchConfig {
     }
 
     if let Some(d) = dir {
-        return WatchConfig::Directory(d);
+        return (WatchConfig::Directory(d), warnings);
     }
     if !files.is_empty() {
-        return WatchConfig::Files(files);
+        return (WatchConfig::Files(files), warnings);
     }
-    if let Ok(d) = std::env::var("SCULTA_WATCH_DIR") {
-        let d = d.trim();
-        if !d.is_empty() {
-            return WatchConfig::Directory(PathBuf::from(d));
-        }
+    if let Some(d) = env_watch_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        return (WatchConfig::Directory(PathBuf::from(d)), warnings);
     }
-    if let Ok(p) = std::env::var("SCULTA_MCP_LOG") {
-        let p = p.trim();
-        if !p.is_empty() {
-            return WatchConfig::Files(vec![PathBuf::from(p)]);
-        }
+    if let Some(p) = env_mcp_log.map(str::trim).filter(|s| !s.is_empty()) {
+        return (WatchConfig::Files(vec![PathBuf::from(p)]), warnings);
     }
 
-    WatchConfig::Directory(default_sessions_dir())
+    (WatchConfig::Directory(default_dir), warnings)
 }
 
-fn build_initial_state(watch: WatchConfig) -> AppState {
-    AppState {
-        watch,
-        agents: Vec::new(),
-        expanded: None,
-        render_mode: RenderMode::ShadedEdges,
-        show_grid: true,
-        turntable: true,
-        clock_secs: 0.0,
-        drag_origin_cam: None,
-        drag_is_pan: false,
-        drag_is_primary: false,
-        tile_drag_idx: None,
-        tile_dragged: false,
-        rx: None,
-        watcher: None,
+fn detect_watch_config() -> WatchConfig {
+    let env_dir = std::env::var("SCULTA_WATCH_DIR").ok();
+    let env_log = std::env::var("SCULTA_MCP_LOG").ok();
+    let (config, warnings) = parse_watch_config(
+        std::env::args().skip(1),
+        env_dir.as_deref(),
+        env_log.as_deref(),
+        default_sessions_dir(),
+    );
+    for w in warnings {
+        eprintln!("{w}");
     }
+    config
 }
 
 fn setup(s: &mut AppState, waker: Waker) {
@@ -102,10 +130,8 @@ fn setup(s: &mut AppState, waker: Waker) {
 }
 
 fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
-    s.clock_secs = t;
     let mut changed = false;
 
-    // Drain live filesystem / MCP journal events.
     let mut pending = Vec::new();
     if let Some(rx) = &s.rx {
         while let Ok(ev) = rx.try_recv() {
@@ -113,142 +139,42 @@ fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
         }
     }
     for ev in pending {
-        s.apply_watcher_event(ev);
+        s.fleet.apply_watcher_event(ev, t);
         changed = true;
     }
 
-    // Advance any active session replay.
-    let expanded = s.expanded;
-    let mut any_replaying = false;
-    for (i, agent) in s.agents.iter_mut().enumerate() {
-        if let Some(cursor) = agent.replay_cursor {
-            if cursor < agent.history.len() {
-                any_replaying = true;
-                match agent.replay_next_t {
-                    None => {
-                        agent.replay_next_t = Some(t + 0.55 + (i as f64) * 0.08);
-                    }
-                    Some(next_t) if t >= next_t => {
-                        let frame = agent.history[cursor].clone();
-                        agent.present_frame(&frame, expanded == Some(i));
-                        if cursor + 1 < agent.history.len() {
-                            agent.replay_cursor = Some(cursor + 1);
-                            agent.replay_next_t = Some(t + 0.65);
-                        } else {
-                            agent.replay_cursor = None;
-                            agent.replay_next_t = None;
-                        }
-                        changed = true;
-                    }
-                    Some(_) => {}
-                }
-            } else {
-                agent.replay_cursor = None;
-                agent.replay_next_t = None;
-            }
-        }
+    let outcome = s.fleet.tick(t);
+    if outcome.changed {
+        changed = true;
     }
-    if any_replaying {
-        tx.wake_after(Duration::from_millis(60));
-    }
-
-    // Transition quiet `Working` agents to `Idle` after 10 seconds without new MCP calls.
-    let mut any_cooling = false;
-    for agent in &mut s.agents {
-        if agent.status == AgentStatus::Working && agent.replay_cursor.is_none() {
-            if t - agent.last_event_t >= 10.0 {
-                agent.status = AgentStatus::Idle;
-                changed = true;
-            } else {
-                any_cooling = true;
-            }
-        }
-    }
-    if any_cooling {
-        tx.wake_after(Duration::from_secs(1));
+    if let Some(delay) = outcome.next_wake_secs {
+        tx.wake_after(Duration::from_secs_f64(delay));
     }
 
     changed
 }
 
-fn on_key(s: &mut AppState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+fn key_to_command(ev: &KeyEvent) -> Option<Command> {
     match &ev.key {
-        Key::Escape => {
-            if s.expanded.is_some() {
-                s.collapse();
-                true
-            } else {
-                false
-            }
-        }
-        Key::Left => {
-            if let Some(idx) = s.expanded
-                && !s.agents.is_empty()
-            {
-                let prev = if idx == 0 {
-                    s.agents.len() - 1
-                } else {
-                    idx - 1
-                };
-                s.expand(prev);
-                return true;
-            }
-            false
-        }
-        Key::Right => {
-            if let Some(idx) = s.expanded
-                && !s.agents.is_empty()
-            {
-                let next = (idx + 1) % s.agents.len();
-                s.expand(next);
-                return true;
-            }
-            false
-        }
+        Key::Escape => Some(Command::Collapse),
+        Key::Left => Some(Command::FocusPrev),
+        Key::Right => Some(Command::FocusNext),
         Key::Text(ch) => match ch.as_str() {
-            "1" => {
-                s.render_mode = RenderMode::Shaded;
-                true
-            }
-            "2" => {
-                s.render_mode = RenderMode::ShadedEdges;
-                true
-            }
-            "3" => {
-                s.render_mode = RenderMode::Wireframe;
-                true
-            }
-            "4" => {
-                s.render_mode = RenderMode::XRay;
-                true
-            }
-            "g" | "G" => {
-                s.show_grid = !s.show_grid;
-                true
-            }
-            "r" | "R" => {
-                s.turntable = !s.turntable;
-                if s.turntable {
-                    for a in &mut s.agents {
-                        a.user_moved_cam = false;
-                    }
-                }
-                true
-            }
-            "f" | "F" => {
-                if let Some(a) = s.expanded_agent_mut() {
-                    a.fit_camera(true);
-                } else {
-                    for a in &mut s.agents {
-                        a.fit_camera(false);
-                    }
-                }
-                true
-            }
-            _ => false,
+            "1" => Some(Command::SetRenderMode(RenderMode::Shaded)),
+            "2" => Some(Command::SetRenderMode(RenderMode::ShadedEdges)),
+            "3" => Some(Command::SetRenderMode(RenderMode::Wireframe)),
+            "4" => Some(Command::SetRenderMode(RenderMode::XRay)),
+            "g" | "G" => Some(Command::ToggleGrid),
+            "r" | "R" => Some(Command::ToggleOrbit),
+            "f" | "F" => Some(Command::FitVisible),
+            _ => None,
         },
-        _ => false,
+        _ => None,
     }
+}
+
+fn on_key(s: &mut AppState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+    key_to_command(ev).is_some_and(|cmd| s.fleet.apply_command(cmd))
 }
 
 fn main() {
@@ -258,11 +184,10 @@ fn main() {
         title: "Scultui",
         size: (1440.0, 860.0),
         min_size: Some((900.0, 560.0)),
-        init: || build_initial_state(WatchConfig::Directory(default_sessions_dir())),
+        init: || AppState::new(detect_watch_config()),
         view: ui::view,
         scenes: &[("empty", |s| {
-            s.agents.clear();
-            s.expanded = None;
+            s.fleet.clear();
         })],
         setup: Some(setup),
         poll: Some(poll),
@@ -270,7 +195,7 @@ fn main() {
         ..AppSpec::without_init("Scultui", (1440.0, 860.0), ui::view)
     };
 
-    App::new_with(spec, move || build_initial_state(watch))
+    App::new_with(spec, move || AppState::new(watch))
         .compositor(ScultaViewportCompositor::default())
         .titlebar(Titlebar::new(ui::TITLEBAR_H))
         .chrome(Chrome {
@@ -279,4 +204,36 @@ fn main() {
             drag_regions: true,
         })
         .run();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_parser_rejects_empty_values_and_preserves_leading_dash_filenames() {
+        let def = PathBuf::from("/default");
+
+        let (cfg, warns) = parse_watch_config(["--watch", ""], None, None, def.clone());
+        assert_eq!(cfg, WatchConfig::Directory(def.clone()));
+        assert_eq!(warns.len(), 1);
+
+        let (cfg, warns) = parse_watch_config(
+            ["--watch-dir", "", "--watch", "valid.jsonl"],
+            None,
+            None,
+            def.clone(),
+        );
+        assert_eq!(cfg, WatchConfig::Files(vec![PathBuf::from("valid.jsonl")]));
+        assert_eq!(warns.len(), 1);
+
+        let (cfg, warns) = parse_watch_config(["--watch", "-agent.jsonl"], None, None, def.clone());
+        assert_eq!(cfg, WatchConfig::Files(vec![PathBuf::from("-agent.jsonl")]));
+        assert!(warns.is_empty());
+
+        let (cfg, warns) =
+            parse_watch_config(["--watch-dir", "--watch", "valid.jsonl"], None, None, def);
+        assert_eq!(cfg, WatchConfig::Files(vec![PathBuf::from("valid.jsonl")]));
+        assert_eq!(warns.len(), 1);
+    }
 }
