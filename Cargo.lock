@@ -2610,6 +2610,7 @@ name = "scultui"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "naga",
  "rune",
  "scultui-core",
  "wgpu",
