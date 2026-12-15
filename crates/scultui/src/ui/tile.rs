@@ -27,14 +27,14 @@ pub(super) fn agent_tile(idx: usize, agent: &AgentSlot, p: &Palette) -> El {
             .radius(999.0),
         p,
     )
-    .help_when_truncated(agent.display_name.clone())
     .child(el().size(6.0, 6.0).radius(3.0).fill(dot_c))
     .child(
         text(agent.display_name.clone())
             .font(ts(11.0, 600.0))
             .color(p.text)
             .single_line()
-            .truncate_fade(),
+            .truncate_fade()
+            .help_when_truncated(agent.display_name.clone()),
     );
 
     let rev_text = match agent.status {

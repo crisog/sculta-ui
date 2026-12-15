@@ -111,14 +111,14 @@ fn empty_wall_view(s: &AppState, p: &Palette) -> El {
                         .radius(999.0)
                         .fill(p.pill_bg)
                         .border(1.0, p.pill_border)
-                        .help_when_truncated(watch_path.clone())
                         .child(el().size(5.5, 5.5).radius(3.0).fill(p.accent))
                         .child(
-                            text(watch_path)
+                            text(watch_path.clone())
                                 .font(ts_mono(11.0, 500.0))
                                 .color(p.text_dim)
                                 .single_line()
-                                .elide_middle(),
+                                .elide_middle()
+                                .help_when_truncated(watch_path),
                         ),
                 ),
         );

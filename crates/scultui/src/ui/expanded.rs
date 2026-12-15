@@ -34,16 +34,14 @@ pub(super) fn expanded_view(
             .color(p.accent),
     )
     .child(
-        el().min_w(0.0)
-            .shrink()
-            .help_when_truncated(agent.step_label.clone())
-            .child(
-                text(agent.step_label.clone())
-                    .font(ts(12.0, 500.0))
-                    .color(p.text)
-                    .single_line()
-                    .truncate_fade(),
-            ),
+        el().min_w(0.0).shrink().child(
+            text(agent.step_label.clone())
+                .font(ts(12.0, 500.0))
+                .color(p.text)
+                .single_line()
+                .truncate_fade()
+                .help_when_truncated(agent.step_label.clone()),
+        ),
     )
     .child(
         text(agent.status.label())

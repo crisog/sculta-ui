@@ -198,6 +198,9 @@ fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if !s.fleet.apply_command(cmd) {
         return false;
     }
+    if matches!(cmd, Command::FitVisible) && s.fleet.expanded.is_some() {
+        s.expanded_interacted = true;
+    }
     // High-frequency keyboard actions apply immediately without transition delay;
     // Escape keeps the spatial return flight back to the wall tile.
     if !matches!(cmd, Command::Collapse) {

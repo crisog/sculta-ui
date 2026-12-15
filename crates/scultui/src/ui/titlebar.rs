@@ -48,29 +48,24 @@ pub(super) fn titlebar(s: &AppState, p: &Palette) -> El {
             )
             .child(el().size(6.0, 6.0).radius(3.0).fill(dot_c))
             .child(
-                el().min_w(0.0)
-                    .shrink()
-                    .help_when_truncated(agent.display_name.clone())
-                    .child(
-                        text(agent.display_name.clone())
-                            .font(ts(12.5, 600.0))
-                            .color(p.text)
-                            .single_line()
-                            .truncate_fade(),
-                    ),
+                el().min_w(0.0).shrink().child(
+                    text(agent.display_name.clone())
+                        .font(ts(12.5, 600.0))
+                        .color(p.text)
+                        .single_line()
+                        .truncate_fade()
+                        .help_when_truncated(agent.display_name.clone()),
+                ),
             )
             .child(
-                el().min_w(0.0)
-                    .shrink()
-                    .max_w(220.0)
-                    .help_when_truncated(agent.source_tag.clone())
-                    .child(
-                        text(agent.source_tag.clone())
-                            .font(ts_mono(10.5, 400.0))
-                            .color(p.text_muted)
-                            .single_line()
-                            .elide_middle(),
-                    ),
+                el().min_w(0.0).shrink().max_w(220.0).child(
+                    text(agent.source_tag.clone())
+                        .font(ts_mono(10.5, 400.0))
+                        .color(p.text_muted)
+                        .single_line()
+                        .elide_middle()
+                        .help_when_truncated(agent.source_tag.clone()),
+                ),
             )
     } else {
         let (dot_c, status_text) = if total == 0 {
