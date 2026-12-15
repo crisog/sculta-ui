@@ -1,10 +1,10 @@
 use rune::tok::motion;
-use rune::{Color, El, el, row, text};
+use rune::{Color, El, Transition, el, row, text};
 
 use crate::state::{AppState, Command, RenderMode};
 
 use super::TITLEBAR_H;
-use super::theme::{Palette, srgba, status_color, toggle_pill, ts, ts_mono};
+use super::theme::{Palette, status_color, toggle_pill, ts, ts_mono, ts_num};
 
 pub(super) fn titlebar(s: &AppState, p: &Palette) -> El {
     let active = s
@@ -18,6 +18,10 @@ pub(super) fn titlebar(s: &AppState, p: &Palette) -> El {
     let left = if let Some(agent) = s.fleet.expanded_agent() {
         let dot_c = status_color(agent.status, p);
         row()
+            .key("tb-expanded-left")
+            .transition(Transition::none())
+            .min_w(0.0)
+            .shrink()
             .items_center()
             .gap(8.0)
             .no_window_drag()
@@ -31,25 +35,37 @@ pub(super) fn titlebar(s: &AppState, p: &Palette) -> El {
                     .hover_fill(p.pill_hover)
                     .press_scale(0.96)
                     .motion(motion::SNAPPY)
+                    .help("Back to wall")
+                    .help_keys(["Esc"])
                     .on_press(|st: &mut AppState| {
                         st.fleet.apply_command(Command::Collapse);
                     })
                     .child(
                         text(format!("← Grid ({total})"))
-                            .font(ts(11.5, 500.0))
+                            .font(ts_num(11.5, 500.0))
                             .color(p.text),
                     ),
             )
             .child(el().size(6.0, 6.0).radius(3.0).fill(dot_c))
             .child(
-                text(agent.display_name.clone())
-                    .font(ts(12.5, 600.0))
-                    .color(p.text),
+                el().min_w(0.0).shrink().child(
+                    text(agent.display_name.clone())
+                        .font(ts(12.5, 600.0))
+                        .color(p.text)
+                        .single_line()
+                        .truncate_fade()
+                        .help_when_truncated(agent.display_name.clone()),
+                ),
             )
             .child(
-                text(agent.source_tag.clone())
-                    .font(ts_mono(10.5, 400.0))
-                    .color(p.text_muted),
+                el().min_w(0.0).shrink().max_w(220.0).child(
+                    text(agent.source_tag.clone())
+                        .font(ts_mono(10.5, 400.0))
+                        .color(p.text_muted)
+                        .single_line()
+                        .elide_middle()
+                        .help_when_truncated(agent.source_tag.clone()),
+                ),
             )
     } else {
         let (dot_c, status_text) = if total == 0 {
@@ -63,6 +79,8 @@ pub(super) fn titlebar(s: &AppState, p: &Palette) -> El {
         };
 
         row()
+            .key("tb-wall-left")
+            .transition(Transition::none())
             .items_center()
             .gap(8.0)
             .child(
@@ -92,12 +110,17 @@ pub(super) fn titlebar(s: &AppState, p: &Palette) -> El {
             )
     };
 
-    // Global visualization mode switcher
+    // Global visualization mode switcher with a sliding matched highlight pill.
     let modes = [
-        (RenderMode::Shaded, "Shaded"),
-        (RenderMode::ShadedEdges, "CAD"),
-        (RenderMode::Wireframe, "Wire"),
-        (RenderMode::XRay, "X-Ray"),
+        (RenderMode::Shaded, "Shaded", "Shaded studio view", "1"),
+        (
+            RenderMode::ShadedEdges,
+            "CAD",
+            "Shaded with hard edges",
+            "2",
+        ),
+        (RenderMode::Wireframe, "Wire", "Wireframe topology", "3"),
+        (RenderMode::XRay, "X-Ray", "Translucent X-Ray", "4"),
     ];
     let mut seg = row()
         .items_center()
@@ -107,37 +130,46 @@ pub(super) fn titlebar(s: &AppState, p: &Palette) -> El {
         .fill(p.pill_bg)
         .border(1.0, p.pill_border);
 
-    for (mode, label) in modes {
+    for (mode, label, tip, shortcut) in modes {
         let active = s.fleet.render_mode == mode;
+        let mut btn = el()
+            .key(format!("vis-{label}"))
+            .px(9.0)
+            .py(3.5)
+            .radius(6.0)
+            .fill(Color::TRANSPARENT)
+            .hover_fill(if active {
+                Color::TRANSPARENT
+            } else {
+                p.pill_hover
+            })
+            .press_scale(0.96)
+            .motion(motion::SNAPPY)
+            .help(tip)
+            .help_keys([shortcut])
+            .on_press(move |st: &mut AppState| {
+                st.fleet.apply_command(Command::SetRenderMode(mode));
+            });
+
+        if active {
+            btn = btn.child(
+                el().key("vis-active-pill")
+                    .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .radius(6.0)
+                    .fill(p.accent_bg)
+                    .border(1.0, p.accent_border)
+                    .matched("vis-active-pill")
+                    .matched_in_place()
+                    .matched_motion(motion::SNAPPY),
+            );
+        }
+
         seg = seg.child(
-            el().key(format!("vis-{label}"))
-                .px(9.0)
-                .py(3.5)
-                .radius(6.0)
-                .fill(if active {
-                    p.accent_bg
-                } else {
-                    Color::TRANSPARENT
-                })
-                .border(
-                    1.0,
-                    if active {
-                        p.accent_border
-                    } else {
-                        Color::TRANSPARENT
-                    },
-                )
-                .hover_fill(if active { p.accent_bg } else { p.pill_hover })
-                .press_scale(0.96)
-                .motion(motion::SNAPPY)
-                .on_press(move |st: &mut AppState| {
-                    st.fleet.apply_command(Command::SetRenderMode(mode));
-                })
-                .child(
-                    text(label)
-                        .font(ts(11.0, if active { 600.0 } else { 500.0 }))
-                        .color(if active { p.accent } else { p.text_dim }),
-                ),
+            btn.child(
+                text(label)
+                    .font(ts(11.0, if active { 600.0 } else { 500.0 }))
+                    .color(if active { p.accent } else { p.text_dim }),
+            ),
         );
     }
 
@@ -149,6 +181,8 @@ pub(super) fn titlebar(s: &AppState, p: &Palette) -> El {
         .child(
             toggle_pill("Grid", s.fleet.show_grid, p)
                 .key("btn-grid")
+                .help("Toggle ground grid")
+                .help_keys(["G"])
                 .on_press(|st: &mut AppState| {
                     st.fleet.apply_command(Command::ToggleGrid);
                 }),
@@ -156,6 +190,8 @@ pub(super) fn titlebar(s: &AppState, p: &Palette) -> El {
         .child(
             toggle_pill("Orbit", s.fleet.turntable, p)
                 .key("btn-orbit")
+                .help("Toggle turntable orbit")
+                .help_keys(["R"])
                 .on_press(|st: &mut AppState| {
                     st.fleet.apply_command(Command::ToggleOrbit);
                 }),
@@ -165,6 +201,7 @@ pub(super) fn titlebar(s: &AppState, p: &Palette) -> El {
         right = right.child(
             toggle_pill("Replay", s.fleet.is_replaying(), p)
                 .key("btn-replay")
+                .help("Replay recorded agent steps")
                 .on_press(|st: &mut AppState| {
                     st.fleet.apply_command(Command::StartReplay);
                 }),
@@ -176,10 +213,11 @@ pub(super) fn titlebar(s: &AppState, p: &Palette) -> El {
         .h(TITLEBAR_H)
         .pl(82.0)
         .pr(12.0)
+        .gap(12.0)
         .items_center()
         .justify_between()
         .fill(p.bar)
-        .border_sides([0.0, 0.0, 1.0, 0.0], srgba(0x1f2838, 0.80))
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.bar_border)
         .window_drag()
         .child(left)
         .child(right)

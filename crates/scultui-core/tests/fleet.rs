@@ -108,7 +108,7 @@ fn gesture_tracks_stable_agent_id_across_removals_and_distinguishes_click_vs_dra
         },
         1.0,
     );
-    assert!(fleet.end_drag(0.0, 0.0, false));
+    assert!(fleet.end_drag(0.0, 0.0, [0.0, 0.0], false));
     assert_eq!(fleet.expanded, Some(0));
     assert_eq!(fleet.expanded_agent().unwrap().id, "b");
 
@@ -121,7 +121,7 @@ fn gesture_tracks_stable_agent_id_across_removals_and_distinguishes_click_vs_dra
         },
         2.0,
     );
-    assert!(!fleet.end_drag(0.0, 0.0, false));
+    assert!(!fleet.end_drag(0.0, 0.0, [0.0, 0.0], false));
     assert!(fleet.expanded.is_none());
 }
 
@@ -139,11 +139,16 @@ fn tile_drag_over_threshold_orbits_without_expanding() {
     );
     let yaw0 = fleet.agents[0].camera.yaw;
     fleet.begin_tile_drag(0, DragAction::Orbit, true);
-    assert!(!fleet.move_drag(2.0, 1.0));
+    // 7 px stays within the 8 px hysteresis band and does not engage drag.
+    assert!(!fleet.move_drag(7.0, 0.0));
+    assert_eq!(fleet.active_drag_action(), None);
+    // Crossing 8 px engages orbit drag.
     assert!(fleet.move_drag(20.0, -5.0));
+    assert_eq!(fleet.active_drag_action(), Some(DragAction::Orbit));
     assert_ne!(fleet.agents[0].camera.yaw, yaw0);
-    assert!(!fleet.end_drag(20.0, -5.0, false));
+    assert!(!fleet.end_drag(20.0, -5.0, [0.0, 0.0], false));
     assert!(fleet.expanded.is_none());
+    assert_eq!(fleet.active_drag_action(), None);
 }
 
 #[test]
@@ -160,7 +165,7 @@ fn secondary_click_below_threshold_neither_expands_nor_disables_orbit() {
     );
     fleet.begin_tile_drag(0, DragAction::Pan, false);
     assert!(!fleet.move_drag(1.0, 1.0));
-    assert!(!fleet.end_drag(1.0, 1.0, false));
+    assert!(!fleet.end_drag(1.0, 1.0, [0.0, 0.0], false));
     assert!(fleet.expanded.is_none());
     assert!(!fleet.agents[0].user_moved_cam);
 }
@@ -185,13 +190,13 @@ fn pressed_tile_freezes_turntable_and_honors_cancelled_and_release_displacement(
     assert_eq!(fleet.agents[0].camera.yaw, yaw_down);
 
     // Cancelled primary release must not expand.
-    assert!(!fleet.end_drag(0.0, 0.0, true));
+    assert!(!fleet.end_drag(0.0, 0.0, [0.0, 0.0], true));
     assert!(fleet.expanded.is_none());
 
     // Final release displacement past threshold orbits without expanding.
     fleet.begin_tile_drag(0, DragAction::Orbit, true);
     assert!(!fleet.move_drag(2.0, 0.0));
-    assert!(!fleet.end_drag(15.0, 0.0, false));
+    assert!(!fleet.end_drag(15.0, 0.0, [0.0, 0.0], false));
     assert!(fleet.expanded.is_none());
     assert_ne!(fleet.agents[0].camera.yaw, yaw_down);
 }
@@ -220,12 +225,12 @@ fn preset_disables_turntable_without_locking_auto_fit_and_expanded_drag_is_immed
     fleet.tick_cameras(0.05);
     assert_eq!(fleet.agents[1].camera.yaw, b_yaw);
 
-    // Expanded drag moves immediately even below the 4 px tile threshold.
+    // Expanded drag moves immediately even below the tile threshold.
     fleet.begin_expanded_drag(DragAction::Orbit);
     let a_yaw = fleet.agents[0].camera.yaw;
     assert!(fleet.move_drag(2.0, 0.0));
     assert_ne!(fleet.agents[0].camera.yaw, a_yaw);
-    assert!(!fleet.end_drag(2.0, 0.0, false));
+    assert!(!fleet.end_drag(2.0, 0.0, [0.0, 0.0], false));
 
     // FocusNext/FocusPrev/Collapse preserve manual cameras and restore auto-framed tile framing.
     assert!(fleet.apply_command(Command::FocusNext));
@@ -262,9 +267,81 @@ fn reset_cancels_active_drag_and_clears_last_ms() {
     );
     assert_eq!(fleet.agents[0].last_ms, 0.0);
     assert!(!fleet.move_drag(30.0, 0.0));
-    assert!(!fleet.end_drag(0.0, 0.0, false));
+    assert!(!fleet.end_drag(0.0, 0.0, [0.0, 0.0], false));
     assert!(fleet.expanded.is_none());
     assert!(!fleet.agents[0].user_moved_cam);
+}
+
+#[test]
+fn orbit_release_carries_momentum_and_stops_on_regrab() {
+    let mut fleet = Fleet::new();
+    fleet.turntable = false;
+    fleet.apply_watcher_event(
+        WatcherEvent::Frame {
+            agent_id: "a".into(),
+            display_name: "A".into(),
+            source_tag: "a".into(),
+            frame: frame(1),
+        },
+        0.0,
+    );
+
+    fleet.begin_tile_drag(0, DragAction::Orbit, true);
+    assert!(fleet.move_drag(25.0, 0.0));
+    let yaw_at_release = fleet.agents[0].camera.yaw;
+    assert!(!fleet.end_drag(25.0, 0.0, [400.0, 0.0], false));
+
+    // Positive +x pointer flick yields negative yaw velocity matching orbit_from sign.
+    assert!(fleet.tick_cameras(0.016));
+    let yaw_after_glide = fleet.agents[0].camera.yaw;
+    assert!(yaw_after_glide < yaw_at_release);
+
+    // Grabbing mid-glide immediately cancels momentum so the model freezes under the pointer.
+    fleet.begin_tile_drag(0, DragAction::Orbit, true);
+    assert_eq!(fleet.agents[0].orbit_vel, [0.0, 0.0]);
+    assert!(!fleet.tick_cameras(0.016));
+    assert_eq!(fleet.agents[0].camera.yaw, yaw_after_glide);
+    assert!(!fleet.end_drag(0.0, 0.0, [0.0, 0.0], true));
+
+    // Uninterrupted momentum settles to zero cleanly.
+    fleet.begin_tile_drag(0, DragAction::Orbit, true);
+    assert!(fleet.move_drag(25.0, 0.0));
+    assert!(!fleet.end_drag(25.0, 0.0, [300.0, 0.0], false));
+    for _ in 0..120 {
+        fleet.tick_cameras(0.016);
+    }
+    assert_eq!(fleet.agents[0].orbit_vel, [0.0, 0.0]);
+    assert!(!fleet.tick_cameras(0.016));
+}
+
+#[test]
+fn zoom_rubber_bands_at_bounds_and_settles_back() {
+    let mut fleet = Fleet::new();
+    fleet.turntable = false;
+    fleet.apply_watcher_event(
+        WatcherEvent::Frame {
+            agent_id: "a".into(),
+            display_name: "A".into(),
+            source_tag: "a".into(),
+            frame: frame(1),
+        },
+        0.0,
+    );
+    let (min_d, _) = fleet.agents[0].camera_goal.zoom_bounds();
+    for _ in 0..30 {
+        fleet.zoom_agent(0, 0.72);
+    }
+    // Softly yields below min_d without collapsing to zero.
+    assert!(fleet.agents[0].camera_goal.distance < min_d);
+    assert!(fleet.agents[0].camera_goal.distance >= min_d * 0.65 - 1e-5);
+
+    // Rebounds back cleanly to min_d over subsequent frames.
+    assert!(fleet.tick_cameras(0.016));
+    for _ in 0..120 {
+        fleet.tick_cameras(0.016);
+    }
+    assert!((fleet.agents[0].camera_goal.distance - min_d).abs() < 1e-3);
+    assert!((fleet.agents[0].camera.distance - min_d).abs() < 1e-3);
 }
 
 #[test]

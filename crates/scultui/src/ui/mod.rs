@@ -23,7 +23,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let body = if let Some(idx) = s.fleet.expanded
         && let Some(agent) = s.fleet.agents.get(idx)
     {
-        expanded_view(idx, agent, s.fleet.agents.len(), &p)
+        expanded_view(idx, agent, s.fleet.agents.len(), s.expanded_interacted, &p)
     } else {
         wall_grid_view(s, &p)
     };

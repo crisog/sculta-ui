@@ -2,12 +2,16 @@ use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::camera::{CameraState, Framing};
+use crate::camera::{CameraState, Framing, ORBIT_RAD_PER_PX, PITCH_LIMIT_RAD};
 use crate::geometry::MeshBundle;
 
 pub const MAX_AGENT_HISTORY: usize = 128;
 /// Soft per-agent retained CPU mesh budget (~128 MiB) so dense meshes do not grow RAM unboundedly.
 pub const MAX_HISTORY_BYTES: usize = 128 * 1024 * 1024;
+const ORBIT_MOMENTUM_DECAY_RATE: f32 = 6.5;
+const ORBIT_VEL_START_EPS: f32 = 0.15;
+const ORBIT_VEL_STOP_EPS: f32 = 0.02;
+const ORBIT_VEL_MAX_RAD_PER_SEC: f32 = 8.0;
 
 pub fn next_mesh_version() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -109,6 +113,8 @@ pub struct AgentSlot {
     pub mesh_version: u64,
     pub camera: CameraState,
     pub camera_goal: CameraState,
+    /// Post-release angular momentum `[yaw_rad_per_sec, pitch_rad_per_sec]`.
+    pub orbit_vel: [f32; 2],
     pub has_fitted: bool,
     pub last_aspect: f32,
     pub user_moved_cam: bool,
@@ -143,6 +149,7 @@ impl AgentSlot {
             mesh_version: next_mesh_version(),
             camera: cam,
             camera_goal: cam,
+            orbit_vel: [0.0, 0.0],
             has_fitted: false,
             last_aspect: 1.0,
             user_moved_cam: false,
@@ -215,6 +222,7 @@ impl AgentSlot {
         self.step_label = "Session restarted".to_string();
         self.mesh = Arc::new(MeshBundle::default());
         self.mesh_version = next_mesh_version();
+        self.orbit_vel = [0.0, 0.0];
         self.has_fitted = false;
         self.user_moved_cam = false;
         self.last_event_t = now;
@@ -222,6 +230,7 @@ impl AgentSlot {
 
     pub fn fit_camera(&mut self, framing: Framing) {
         self.user_moved_cam = false;
+        self.orbit_vel = [0.0, 0.0];
         if self.mesh.total_tris > 0 {
             self.camera_goal.fit_bounds(
                 self.mesh.bounds_min,
@@ -229,6 +238,23 @@ impl AgentSlot {
                 self.last_aspect,
                 framing.fill(),
             );
+        }
+    }
+
+    pub fn stop_orbit_momentum(&mut self) {
+        self.orbit_vel = [0.0, 0.0];
+    }
+
+    /// Seeds angular momentum from pointer release velocity (logical points/sec).
+    pub fn apply_orbit_release_velocity(&mut self, vel_px: [f32; 2]) {
+        let yaw_v = (-vel_px[0] * ORBIT_RAD_PER_PX)
+            .clamp(-ORBIT_VEL_MAX_RAD_PER_SEC, ORBIT_VEL_MAX_RAD_PER_SEC);
+        let pitch_v = (vel_px[1] * ORBIT_RAD_PER_PX)
+            .clamp(-ORBIT_VEL_MAX_RAD_PER_SEC, ORBIT_VEL_MAX_RAD_PER_SEC);
+        if yaw_v.hypot(pitch_v) >= ORBIT_VEL_START_EPS {
+            self.orbit_vel = [yaw_v, pitch_v];
+        } else {
+            self.orbit_vel = [0.0, 0.0];
         }
     }
 
@@ -251,9 +277,9 @@ impl AgentSlot {
         }
     }
 
-    /// Advances turntable orbit and exponential camera damping for one frame.
+    /// Advances turntable orbit, release momentum, zoom rebound, and camera damping for one frame.
     /// While `held` is true (pointer pressed or actively dragging), the camera stays frozen
-    /// so turntable motion does not drift beneath the drag origin snapshot.
+    /// so turntable or inertia motion does not drift beneath the drag origin snapshot.
     /// Returns `true` if the camera moved and another animation frame is needed.
     pub fn tick_camera(&mut self, slot_idx: usize, dt: f32, turntable: bool, held: bool) -> bool {
         if held {
@@ -265,6 +291,30 @@ impl AgentSlot {
             let step = dt * 0.36 * speed;
             self.camera_goal.yaw += step;
             self.camera.yaw += step;
+            animating = true;
+        } else if self.orbit_vel[0] != 0.0 || self.orbit_vel[1] != 0.0 {
+            let dyaw = self.orbit_vel[0] * dt;
+            let dpitch = self.orbit_vel[1] * dt;
+            self.camera_goal.yaw += dyaw;
+            self.camera.yaw += dyaw;
+            let next_pitch =
+                (self.camera_goal.pitch + dpitch).clamp(-PITCH_LIMIT_RAD, PITCH_LIMIT_RAD);
+            if (next_pitch - self.camera_goal.pitch).abs() < 1e-6 {
+                self.orbit_vel[1] = 0.0;
+            }
+            self.camera_goal.pitch = next_pitch;
+            self.camera.pitch = next_pitch;
+
+            let decay = (-ORBIT_MOMENTUM_DECAY_RATE * dt).exp();
+            self.orbit_vel[0] *= decay;
+            self.orbit_vel[1] *= decay;
+            if self.orbit_vel[0].hypot(self.orbit_vel[1]) < ORBIT_VEL_STOP_EPS {
+                self.orbit_vel = [0.0, 0.0];
+            } else {
+                animating = true;
+            }
+        }
+        if self.camera_goal.settle_zoom_bounds(dt) {
             animating = true;
         }
         if self.camera.damp_toward(self.camera_goal, dt) {

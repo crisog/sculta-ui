@@ -10,6 +10,8 @@ pub struct AppState {
     pub fleet: Fleet,
     pub rx: Option<mpsc::Receiver<WatcherEvent>>,
     pub watcher: Option<WatcherHandle>,
+    pub expanded_interacted: bool,
+    pub copied_until: Option<f64>,
 }
 
 impl AppState {
@@ -19,6 +21,13 @@ impl AppState {
             fleet: Fleet::new(),
             rx: None,
             watcher: None,
+            expanded_interacted: false,
+            copied_until: None,
         }
+    }
+
+    pub fn is_copied_active(&self) -> bool {
+        self.copied_until
+            .is_some_and(|until| self.fleet.clock_secs < until)
     }
 }
