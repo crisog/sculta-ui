@@ -70,7 +70,8 @@ impl CameraState {
 
     pub fn orbit_from(&mut self, origin: CameraState, dx: f32, dy: f32) {
         self.yaw = origin.yaw - dx * ORBIT_RAD_PER_PX;
-        self.pitch = (origin.pitch + dy * ORBIT_RAD_PER_PX).clamp(-PITCH_LIMIT_RAD, PITCH_LIMIT_RAD);
+        self.pitch =
+            (origin.pitch + dy * ORBIT_RAD_PER_PX).clamp(-PITCH_LIMIT_RAD, PITCH_LIMIT_RAD);
     }
 
     pub fn pan_from(&mut self, origin: CameraState, dx: f32, dy: f32) {

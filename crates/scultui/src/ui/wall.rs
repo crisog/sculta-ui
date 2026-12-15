@@ -72,11 +72,7 @@ fn empty_wall_view(s: &AppState, p: &Palette) -> El {
             fps: 30.0,
         });
 
-    let center_dot = el()
-        .size(9.0, 9.0)
-        .radius(4.5)
-        .fill(p.accent)
-        .opacity(0.94);
+    let center_dot = el().size(9.0, 9.0).radius(4.5).fill(p.accent).opacity(0.94);
 
     let mut stack = col()
         .w_full()
