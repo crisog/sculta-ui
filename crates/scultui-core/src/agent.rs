@@ -1,0 +1,257 @@
+use std::collections::{HashSet, VecDeque};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::camera::CameraState;
+use crate::geometry::MeshBundle;
+
+pub const MAX_AGENT_HISTORY: usize = 128;
+/// Soft per-agent retained CPU mesh budget (~128 MiB) so dense meshes do not grow RAM unboundedly.
+pub const MAX_HISTORY_BYTES: usize = 128 * 1024 * 1024;
+
+pub fn next_mesh_version() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentStatus {
+    Connecting,
+    Working,
+    Retrying,
+    Done,
+    Idle,
+}
+
+impl AgentStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Connecting => "ONLINE",
+            Self::Working => "WORKING",
+            Self::Retrying => "RETRY",
+            Self::Done => "EXPORTED",
+            Self::Idle => "IDLE",
+        }
+    }
+
+    pub fn is_active(self) -> bool {
+        matches!(self, Self::Connecting | Self::Working | Self::Retrying)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct RecordedFrame {
+    pub rev: u64,
+    pub step_label: String,
+    pub elapsed_ms: f64,
+    pub status: AgentStatus,
+    pub mesh: Arc<MeshBundle>,
+}
+
+#[derive(Clone, Debug)]
+pub struct AgentSlot {
+    pub id: String,
+    pub display_name: String,
+    pub source_tag: String,
+    pub status: AgentStatus,
+    pub rev: u64,
+    pub step_label: String,
+    pub last_ms: f64,
+    pub mesh: Arc<MeshBundle>,
+    pub mesh_version: u64,
+    pub camera: CameraState,
+    pub camera_goal: CameraState,
+    pub has_fitted: bool,
+    pub last_aspect: f32,
+    pub user_moved_cam: bool,
+    pub last_event_t: f64,
+    pub history: VecDeque<RecordedFrame>,
+    pub replay_cursor: Option<usize>,
+    pub replay_next_t: Option<f64>,
+}
+
+impl AgentSlot {
+    pub fn new(
+        id: String,
+        display_name: String,
+        source_tag: String,
+        slot_index: usize,
+        now: f64,
+    ) -> Self {
+        let yaw = -0.74 + ((slot_index % 5) as f32 - 2.0) * 0.14;
+        let cam = CameraState {
+            yaw,
+            pitch: 0.44,
+            ..CameraState::default()
+        };
+        Self {
+            id,
+            display_name,
+            source_tag,
+            status: AgentStatus::Connecting,
+            rev: 0,
+            step_label: "Connected · awaiting geometry".to_string(),
+            last_ms: 0.0,
+            mesh: Arc::new(MeshBundle::default()),
+            mesh_version: next_mesh_version(),
+            camera: cam,
+            camera_goal: cam,
+            has_fitted: false,
+            last_aspect: 1.0,
+            user_moved_cam: false,
+            last_event_t: now,
+            history: VecDeque::new(),
+            replay_cursor: None,
+            replay_next_t: None,
+        }
+    }
+
+    pub fn apply_frame(&mut self, frame: RecordedFrame, now: f64, is_expanded: bool) {
+        self.history.push_back(frame.clone());
+        self.evict_history_to_budget(MAX_AGENT_HISTORY, MAX_HISTORY_BYTES);
+        if self.replay_cursor.is_none() {
+            self.present_frame(&frame, is_expanded);
+        }
+        self.last_event_t = now;
+    }
+
+    /// Deduplicated CPU vertex-buffer bytes retained across `self.history`.
+    pub fn retained_history_bytes(&self) -> usize {
+        let mut seen = HashSet::with_capacity(self.history.len());
+        let mut total = 0usize;
+        for frame in &self.history {
+            let ptr = Arc::as_ptr(&frame.mesh) as usize;
+            if seen.insert(ptr) {
+                total += frame.mesh.estimated_bytes();
+            }
+        }
+        total
+    }
+
+    pub(crate) fn evict_history_to_budget(&mut self, max_frames: usize, max_bytes: usize) {
+        while self.history.len() > 1
+            && (self.history.len() > max_frames || self.retained_history_bytes() > max_bytes)
+        {
+            self.history.pop_front();
+            if let Some(cursor) = self.replay_cursor.as_mut() {
+                *cursor = cursor.saturating_sub(1);
+            }
+        }
+    }
+
+    pub fn present_frame(&mut self, frame: &RecordedFrame, is_expanded: bool) {
+        self.rev = frame.rev;
+        self.step_label = frame.step_label.clone();
+        self.last_ms = frame.elapsed_ms;
+        self.status = frame.status;
+
+        let has_geo = frame.mesh.total_tris > 0;
+        let bounds = (frame.mesh.bounds_min, frame.mesh.bounds_max);
+        if !Arc::ptr_eq(&self.mesh, &frame.mesh) {
+            self.mesh = Arc::clone(&frame.mesh);
+            self.mesh_version = next_mesh_version();
+        }
+
+        if has_geo && !self.user_moved_cam {
+            let fill = if is_expanded { 0.78 } else { 0.72 };
+            self.camera_goal
+                .fit_bounds(bounds.0, bounds.1, self.last_aspect, fill);
+            if !self.has_fitted {
+                self.camera = self.camera_goal;
+                self.has_fitted = true;
+            }
+        }
+    }
+
+    pub fn reset_session(&mut self, now: f64) {
+        self.history.clear();
+        self.replay_cursor = None;
+        self.replay_next_t = None;
+        self.rev = 0;
+        self.status = AgentStatus::Connecting;
+        self.step_label = "Session restarted".to_string();
+        self.mesh = Arc::new(MeshBundle::default());
+        self.mesh_version = next_mesh_version();
+        self.has_fitted = false;
+        self.user_moved_cam = false;
+        self.last_event_t = now;
+    }
+
+    pub fn fit_camera(&mut self, is_expanded: bool) {
+        self.user_moved_cam = false;
+        if self.mesh.total_tris > 0 {
+            let fill = if is_expanded { 0.78 } else { 0.72 };
+            self.camera_goal.fit_bounds(
+                self.mesh.bounds_min,
+                self.mesh.bounds_max,
+                self.last_aspect,
+                fill,
+            );
+        }
+    }
+
+    pub fn sync_aspect(&mut self, aspect: f32, is_expanded: bool) {
+        let clamped = aspect.clamp(0.35, 3.5);
+        if (self.last_aspect - clamped).abs() > 0.02 {
+            self.last_aspect = clamped;
+            if self.mesh.total_tris > 0 && !self.user_moved_cam {
+                let fill = if is_expanded { 0.78 } else { 0.72 };
+                self.camera_goal.fit_bounds(
+                    self.mesh.bounds_min,
+                    self.mesh.bounds_max,
+                    clamped,
+                    fill,
+                );
+                if !self.has_fitted {
+                    self.camera = self.camera_goal;
+                    self.has_fitted = true;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::geometry::Vertex3D;
+    use bytemuck::Zeroable;
+
+    use super::*;
+
+    fn synthetic_frame(rev: u64, verts: usize) -> RecordedFrame {
+        RecordedFrame {
+            rev,
+            step_label: format!("r{rev}"),
+            elapsed_ms: 1.0,
+            status: AgentStatus::Working,
+            mesh: Arc::new(MeshBundle {
+                solid_verts: vec![Vertex3D::zeroed(); verts],
+                total_tris: verts / 3,
+                ..MeshBundle::default()
+            }),
+        }
+    }
+
+    #[test]
+    fn history_evicts_by_byte_budget_dedups_arcs_and_adjusts_cursor() {
+        let mut slot = AgentSlot::new("a".into(), "A".into(), "a".into(), 0, 0.0);
+        // Each frame has 1,000 Vertex3D = 56,000 bytes.
+        for r in 1..=5 {
+            slot.history.push_back(synthetic_frame(r, 1_000));
+        }
+        // Duplicate an Arc-shared mesh (must NOT double-count retained bytes).
+        let shared = slot.history.back().unwrap().clone();
+        slot.history.push_back(shared);
+        slot.replay_cursor = Some(4);
+
+        slot.evict_history_to_budget(128, 120_000);
+        // Unique meshes left: rev 4 (56 KB) + rev 5 (56 KB, shared by last two frames) = 112 KB <= 120 KB.
+        assert_eq!(slot.history.len(), 3);
+        assert_eq!(slot.history.front().unwrap().rev, 4);
+        assert_eq!(slot.replay_cursor, Some(1));
+
+        // Even an oversized single latest frame is never evicted down to 0 frames.
+        slot.evict_history_to_budget(128, 1);
+        assert_eq!(slot.history.len(), 1);
+    }
+}

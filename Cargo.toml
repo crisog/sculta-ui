@@ -1,10 +1,21 @@
-[package]
-name = "scultui"
+[workspace]
+members = ["crates/scultui-core", "crates/scultui"]
+resolver = "3"
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
-description = "Native macOS Metal visualizer in Rune for watching parallel headless AI agents model 3D geometry in Sculta"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/crisog/sculta-ui"
 
-[dependencies]
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[workspace.dependencies]
+scultui-core = { path = "crates/scultui-core" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "51ec9b68fa1800ce7900309b6afece2539178edc", features = ["tooling"] }
 sculta-core = { git = "https://github.com/wrong-nebula/sculta", rev = "bdf85539a2b458ba50e2acd92ec8a15d3bbc048b" }
 sculta-lang = { git = "https://github.com/wrong-nebula/sculta", rev = "bdf85539a2b458ba50e2acd92ec8a15d3bbc048b" }
@@ -13,9 +24,13 @@ bytemuck = { version = "1.25", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-[target.'cfg(target_vendor = "apple")'.dependencies]
-wgpu = { version = "~30.0.1", features = ["metal"] }
+[profile.release]
+lto = "thin"
 
+[profile.dev.package."*"]
+opt-level = 2
+
+# Rune's pinned forks must move in lockstep at the exact rev above.
 [patch.crates-io]
 wgpu = { git = "https://github.com/anomalyco/rune", rev = "51ec9b68fa1800ce7900309b6afece2539178edc" }
 wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "51ec9b68fa1800ce7900309b6afece2539178edc" }

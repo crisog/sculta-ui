@@ -1,0 +1,18 @@
+[package]
+name = "scultui-core"
+description = "Headless session replay, geometry extraction, camera framing, and watcher engine for Scultui"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+sculta-core.workspace = true
+sculta-lang.workspace = true
+serde.workspace = true
+serde_json.workspace = true

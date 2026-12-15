@@ -1,0 +1,20 @@
+[package]
+name = "scultui"
+description = "Native macOS Metal visualizer in Rune for watching parallel headless AI agents model 3D geometry in Sculta"
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+rune.workspace = true
+scultui-core.workspace = true
+wgpu.workspace = true
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+wgpu = { version = "~30.0.1", features = ["metal"] }

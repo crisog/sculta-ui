@@ -105,8 +105,7 @@ fn titlebar(s: &AppState, p: &Palette) -> El {
             .gap(8.0)
             .no_window_drag()
             .child(
-                el()
-                    .key("back-grid")
+                el().key("back-grid")
                     .px(9.0)
                     .py(4.0)
                     .radius(7.0)
@@ -148,8 +147,7 @@ fn titlebar(s: &AppState, p: &Palette) -> El {
             .items_center()
             .gap(8.0)
             .child(
-                el()
-                    .size(19.0, 19.0)
+                el().size(19.0, 19.0)
                     .radius(5.0)
                     .fill(p.accent_bg)
                     .border(1.0, p.accent_border)
@@ -193,8 +191,7 @@ fn titlebar(s: &AppState, p: &Palette) -> El {
     for (mode, label) in modes {
         let active = s.render_mode == mode;
         seg = seg.child(
-            el()
-                .key(format!("vis-{label}"))
+            el().key(format!("vis-{label}"))
                 .px(9.0)
                 .py(3.5)
                 .radius(6.0)
@@ -271,8 +268,7 @@ fn titlebar(s: &AppState, p: &Palette) -> El {
 }
 
 fn toggle_pill(label: &str, active: bool, p: &Palette) -> El {
-    el()
-        .px(9.0)
+    el().px(9.0)
         .py(4.0)
         .radius(7.0)
         .fill(if active { p.accent_bg } else { p.pill_bg })
@@ -304,15 +300,13 @@ fn wall_grid_view(s: &AppState, p: &Palette) -> El {
             .center()
             .gap(14.0)
             .child(
-                el()
-                    .size(48.0, 48.0)
+                el().size(48.0, 48.0)
                     .radius(14.0)
                     .fill(srgba(0x111722, 0.90))
                     .border(1.0, p.pill_border)
                     .center()
                     .child(
-                        el()
-                            .size(10.0, 10.0)
+                        el().size(10.0, 10.0)
                             .radius(5.0)
                             .fill(p.accent)
                             .opacity(0.85),
@@ -375,12 +369,7 @@ fn wall_grid_view(s: &AppState, p: &Palette) -> El {
         _ => 5,
     };
 
-    let mut grid = col()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .padding(10.0)
-        .gap(10.0);
+    let mut grid = col().w_full().grow(1.0).min_h(0.0).padding(10.0).gap(10.0);
 
     for row_start in (0..n).step_by(cols) {
         let mut r = row().w_full().grow(1.0).min_h(0.0).gap(10.0);
@@ -464,20 +453,14 @@ fn agent_tile(idx: usize, agent: &AgentSlot, p: &Palette) -> El {
                 ),
         )
         .child(
-            row()
-                .px(6.5)
-                .py(3.5)
-                .radius(6.0)
-                .fill(p.pill_bg)
-                .child(
-                    text(agent.source_tag.clone())
-                        .font(ts_mono(9.5, 500.0))
-                        .color(p.text_muted),
-                ),
+            row().px(6.5).py(3.5).radius(6.0).fill(p.pill_bg).child(
+                text(agent.source_tag.clone())
+                    .font(ts_mono(9.5, 500.0))
+                    .color(p.text_muted),
+            ),
         );
 
-    el()
-        .key(format!("tile-{}", agent.id))
+    el().key(format!("tile-{}", agent.id))
         .grow(1.0)
         .min_w(0.0)
         .h_full()
@@ -489,46 +472,48 @@ fn agent_tile(idx: usize, agent: &AgentSlot, p: &Palette) -> El {
         .motion(motion::SNAPPY)
         .cursor(Cursor::Grab)
         .pointer_buttons([PointerButton::Secondary, PointerButton::Middle])
-        .on_drag(move |st: &mut AppState, drag: &mut Drag, tx: &mut Tx| match drag.phase {
-            Phase::Down => {
-                st.tile_drag_idx = Some(idx);
-                st.tile_dragged = false;
-                st.drag_origin_cam = st.agents.get(idx).map(|a| a.camera);
-                st.drag_is_primary = tx.button() == PointerButton::Primary;
-                st.drag_is_pan = !st.drag_is_primary || tx.mods().shift;
-                tx.live_only();
-            }
-            Phase::Move => {
-                let moved = st.tile_dragged || drag.dx.hypot(drag.dy) > 4.0;
-                if moved {
-                    st.tile_dragged = true;
-                    let is_pan = st.drag_is_pan;
-                    if let Some(origin) = st.drag_origin_cam
-                        && let Some(a) = st.agents.get_mut(idx)
-                    {
-                        a.user_moved_cam = true;
-                        if is_pan {
-                            a.camera_goal.pan_from(origin, drag.dx, drag.dy);
-                        } else {
-                            a.camera_goal.orbit_from(origin, drag.dx, drag.dy);
+        .on_drag(
+            move |st: &mut AppState, drag: &mut Drag, tx: &mut Tx| match drag.phase {
+                Phase::Down => {
+                    st.tile_drag_idx = Some(idx);
+                    st.tile_dragged = false;
+                    st.drag_origin_cam = st.agents.get(idx).map(|a| a.camera);
+                    st.drag_is_primary = tx.button() == PointerButton::Primary;
+                    st.drag_is_pan = !st.drag_is_primary || tx.mods().shift;
+                    tx.live_only();
+                }
+                Phase::Move => {
+                    let moved = st.tile_dragged || drag.dx.hypot(drag.dy) > 4.0;
+                    if moved {
+                        st.tile_dragged = true;
+                        let is_pan = st.drag_is_pan;
+                        if let Some(origin) = st.drag_origin_cam
+                            && let Some(a) = st.agents.get_mut(idx)
+                        {
+                            a.user_moved_cam = true;
+                            if is_pan {
+                                a.camera_goal.pan_from(origin, drag.dx, drag.dy);
+                            } else {
+                                a.camera_goal.orbit_from(origin, drag.dx, drag.dy);
+                            }
+                            a.camera = a.camera_goal;
                         }
-                        a.camera = a.camera_goal;
+                        tx.live_only();
                     }
-                    tx.live_only();
                 }
-            }
-            Phase::Up => {
-                let was_active = st.tile_drag_idx == Some(idx);
-                let was_dragged = st.tile_dragged;
-                let was_primary = st.drag_is_primary;
-                st.clear_drag();
-                if was_active && !was_dragged && was_primary {
-                    st.expand(idx);
-                } else {
-                    tx.live_only();
+                Phase::Up => {
+                    let was_active = st.tile_drag_idx == Some(idx);
+                    let was_dragged = st.tile_dragged;
+                    let was_primary = st.drag_is_primary;
+                    st.clear_drag();
+                    if was_active && !was_dragged && was_primary {
+                        st.expand(idx);
+                    } else {
+                        tx.live_only();
+                    }
                 }
-            }
-        })
+            },
+        )
         .on_wheel(move |st: &mut AppState, ev: WheelEvent, tx: &mut Tx| {
             let factor = (1.0 - ev.dy * 0.0035).clamp(0.72, 1.38);
             if let Some(a) = st.agents.get_mut(idx) {
@@ -586,13 +571,12 @@ fn expanded_view(idx: usize, agent: &AgentSlot, total: usize, p: &Palette) -> El
                 .color(dot_c),
         );
 
-    let health_col = if agent.mesh.lint_warnings == 0
-        && agent.mesh.watertight_count == agent.mesh.part_count
-    {
-        p.ok
-    } else {
-        p.warn
-    };
+    let health_col =
+        if agent.mesh.lint_warnings == 0 && agent.mesh.watertight_count == agent.mesh.part_count {
+            p.ok
+        } else {
+            p.warn
+        };
     let top_right = row()
         .pin(None, Some(14.0), Some(16.0), None)
         .items_center()
@@ -629,8 +613,7 @@ fn expanded_view(idx: usize, agent: &AgentSlot, total: usize, p: &Palette) -> El
     if total > 1 {
         dock = dock
             .child(
-                el()
-                    .key("exp-prev")
+                el().key("exp-prev")
                     .px(8.0)
                     .py(4.0)
                     .radius(6.0)
@@ -646,8 +629,7 @@ fn expanded_view(idx: usize, agent: &AgentSlot, total: usize, p: &Palette) -> El
                     .color(p.text_muted),
             )
             .child(
-                el()
-                    .key("exp-next")
+                el().key("exp-next")
                     .px(8.0)
                     .py(4.0)
                     .radius(6.0)
@@ -667,8 +649,7 @@ fn expanded_view(idx: usize, agent: &AgentSlot, total: usize, p: &Palette) -> El
         .child(cam_btn("Top", CameraPreset::Top, p))
         .child(el().w(1.0).h(14.0).fill(p.pill_border))
         .child(
-            el()
-                .key("exp-fit")
+            el().key("exp-fit")
                 .px(8.0)
                 .py(4.0)
                 .radius(6.0)
@@ -696,40 +677,41 @@ fn expanded_view(idx: usize, agent: &AgentSlot, total: usize, p: &Palette) -> El
                 .color(p.text_muted),
         );
 
-    el()
-        .key("expanded-viewport")
+    el().key("expanded-viewport")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .cursor(Cursor::Grab)
         .pointer_buttons([PointerButton::Secondary, PointerButton::Middle])
-        .on_drag(|st: &mut AppState, drag: &mut Drag, tx: &mut Tx| match drag.phase {
-            Phase::Down => {
-                if let Some(a) = st.expanded_agent_mut() {
-                    a.user_moved_cam = true;
-                }
-                st.drag_origin_cam = st.expanded_agent().map(|a| a.camera);
-                st.drag_is_pan = tx.button() != PointerButton::Primary || tx.mods().shift;
-                tx.live_only();
-            }
-            Phase::Move => {
-                let is_pan = st.drag_is_pan;
-                if let Some(origin) = st.drag_origin_cam
-                    && let Some(agent) = st.expanded_agent_mut()
-                {
-                    if is_pan {
-                        agent.camera_goal.pan_from(origin, drag.dx, drag.dy);
-                    } else {
-                        agent.camera_goal.orbit_from(origin, drag.dx, drag.dy);
+        .on_drag(
+            |st: &mut AppState, drag: &mut Drag, tx: &mut Tx| match drag.phase {
+                Phase::Down => {
+                    if let Some(a) = st.expanded_agent_mut() {
+                        a.user_moved_cam = true;
                     }
-                    agent.camera = agent.camera_goal;
+                    st.drag_origin_cam = st.expanded_agent().map(|a| a.camera);
+                    st.drag_is_pan = tx.button() != PointerButton::Primary || tx.mods().shift;
+                    tx.live_only();
                 }
-                tx.live_only();
-            }
-            Phase::Up => {
-                st.drag_origin_cam = None;
-            }
-        })
+                Phase::Move => {
+                    let is_pan = st.drag_is_pan;
+                    if let Some(origin) = st.drag_origin_cam
+                        && let Some(agent) = st.expanded_agent_mut()
+                    {
+                        if is_pan {
+                            agent.camera_goal.pan_from(origin, drag.dx, drag.dy);
+                        } else {
+                            agent.camera_goal.orbit_from(origin, drag.dx, drag.dy);
+                        }
+                        agent.camera = agent.camera_goal;
+                    }
+                    tx.live_only();
+                }
+                Phase::Up => {
+                    st.drag_origin_cam = None;
+                }
+            },
+        )
         .on_wheel(|st: &mut AppState, ev: WheelEvent, tx: &mut Tx| {
             let factor = (1.0 - ev.dy * 0.0035).clamp(0.72, 1.38);
             if let Some(agent) = st.expanded_agent_mut() {
@@ -748,11 +730,12 @@ fn expanded_view(idx: usize, agent: &AgentSlot, total: usize, p: &Palette) -> El
             tx.live_only();
             true
         })
-        .child(
-            rune::effect(EXPANDED_SLOT)
-                .key("expanded-fx")
-                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)),
-        )
+        .child(rune::effect(EXPANDED_SLOT).key("expanded-fx").pin(
+            Some(0.0),
+            Some(0.0),
+            Some(0.0),
+            Some(0.0),
+        ))
         .child(top_left)
         .child(top_right)
         .child(dock)
@@ -760,8 +743,7 @@ fn expanded_view(idx: usize, agent: &AgentSlot, total: usize, p: &Palette) -> El
 }
 
 fn cam_btn(label: &str, preset: CameraPreset, p: &Palette) -> El {
-    el()
-        .key(format!("cam-{label}"))
+    el().key(format!("cam-{label}"))
         .px(8.0)
         .py(4.0)
         .radius(6.0)

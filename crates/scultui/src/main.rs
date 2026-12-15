@@ -1,4 +1,3 @@
-mod sculta_session;
 mod state;
 mod ui;
 mod viewport3d;
@@ -8,8 +7,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use rune::{App, AppSpec, Chrome, Key, KeyEvent, Titlebar, Tx, Waker};
+use scultui_core::spawn_watcher;
 
-use crate::sculta_session::spawn_watcher;
 use crate::state::{AgentStatus, AppState, RenderMode, WatchConfig};
 use crate::viewport3d::ScultaViewportCompositor;
 
@@ -92,13 +91,14 @@ fn build_initial_state(watch: WatchConfig) -> AppState {
         tile_drag_idx: None,
         tile_dragged: false,
         rx: None,
+        watcher: None,
     }
 }
 
 fn setup(s: &mut AppState, waker: Waker) {
-    let (tx, rx) = mpsc::channel();
+    let (tx, rx) = mpsc::sync_channel(64);
     s.rx = Some(rx);
-    spawn_watcher(s.watch.clone(), tx, waker);
+    s.watcher = Some(spawn_watcher(s.watch.clone(), tx, move || waker()));
 }
 
 fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
@@ -185,7 +185,11 @@ fn on_key(s: &mut AppState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
             if let Some(idx) = s.expanded
                 && !s.agents.is_empty()
             {
-                let prev = if idx == 0 { s.agents.len() - 1 } else { idx - 1 };
+                let prev = if idx == 0 {
+                    s.agents.len() - 1
+                } else {
+                    idx - 1
+                };
                 s.expand(prev);
                 return true;
             }

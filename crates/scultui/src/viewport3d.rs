@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use bytemuck::{Pod, Zeroable};
 use rune::compose::{Compositor, DeviceKey, Frame};
+use scultui_core::{build_ground_grid, build_view_proj, mul_mat4};
 
 use crate::state::{AppState, LineVertex, MeshBundle, RenderMode, Vertex3D};
 
@@ -778,10 +779,8 @@ impl Compositor<AppState> for ScultaViewportCompositor {
         }
 
         // Gather all visible effect slots in this frame and sync each agent's tile aspect ratio.
-        let visible_slots: Vec<(u32, [f32; 4])> = f
-            .effect_slots()
-            .map(|s| (s.mark, s.rect))
-            .collect();
+        let visible_slots: Vec<(u32, [f32; 4])> =
+            f.effect_slots().map(|s| (s.mark, s.rect)).collect();
 
         for &(mark, rect) in &visible_slots {
             let agent_idx = if mark == EXPANDED_SLOT {
@@ -809,8 +808,7 @@ impl Compositor<AppState> for ScultaViewportCompositor {
         let mut any_turntable = false;
 
         for (i, agent) in f.rt.state.agents.iter_mut().enumerate() {
-            let is_dragged_here =
-                tile_drag_idx == Some(i) || (dragging && expanded_idx == Some(i));
+            let is_dragged_here = tile_drag_idx == Some(i) || (dragging && expanded_idx == Some(i));
             if f.rt.state.turntable && !is_dragged_here && !agent.user_moved_cam {
                 let speed = 0.85 + ((i % 4) as f32) * 0.12;
                 let step = dt * 0.36 * speed;
@@ -824,8 +822,7 @@ impl Compositor<AppState> for ScultaViewportCompositor {
                 any_camera_moving = true;
             }
         }
-        self.animating_flag =
-            any_turntable || any_camera_moving || f.rt.state.is_replaying();
+        self.animating_flag = any_turntable || any_camera_moving || f.rt.state.is_replaying();
 
         let render_mode = f.rt.state.render_mode;
         let show_grid = f.rt.state.show_grid;
@@ -887,7 +884,11 @@ impl Compositor<AppState> for ScultaViewportCompositor {
                 let bmax = agent.mesh.bounds_max;
                 let gcx = 0.5 * (bmin[0] + bmax[0]);
                 let gcy = 0.5 * (bmin[1] + bmax[1]);
-                let gcz = if agent.mesh.total_tris > 0 { bmin[2] } else { 0.0 };
+                let gcz = if agent.mesh.total_tris > 0 {
+                    bmin[2]
+                } else {
+                    0.0
+                };
                 let gext = if agent.mesh.total_tris > 0 {
                     let dx = (bmax[0] - bmin[0]).abs();
                     let dy = (bmax[1] - bmin[1]).abs();
@@ -1036,132 +1037,4 @@ impl Compositor<AppState> for ScultaViewportCompositor {
     fn animating(&self) -> bool {
         self.animating_flag
     }
-}
-
-fn build_ground_grid(half_extent: f32, divisions: i32) -> Vec<LineVertex> {
-    let mut lines = Vec::new();
-    let step = half_extent / (divisions as f32);
-    let minor = [0.22, 0.27, 0.36, 0.20];
-    let major = [0.30, 0.37, 0.48, 0.38];
-
-    for i in -divisions..=divisions {
-        let coord = (i as f32) * step;
-        let col = if i % 4 == 0 { major } else { minor };
-        if i != 0 {
-            lines.push(LineVertex {
-                pos: [coord, -half_extent, 0.0],
-                color: col,
-            });
-            lines.push(LineVertex {
-                pos: [coord, half_extent, 0.0],
-                color: col,
-            });
-            lines.push(LineVertex {
-                pos: [-half_extent, coord, 0.0],
-                color: col,
-            });
-            lines.push(LineVertex {
-                pos: [half_extent, coord, 0.0],
-                color: col,
-            });
-        }
-    }
-
-    // Z-up axes
-    lines.push(LineVertex {
-        pos: [-half_extent, 0.0, 0.0],
-        color: [0.65, 0.25, 0.28, 0.28],
-    });
-    lines.push(LineVertex {
-        pos: [half_extent, 0.0, 0.0],
-        color: [0.92, 0.34, 0.36, 0.80],
-    });
-    lines.push(LineVertex {
-        pos: [0.0, -half_extent, 0.0],
-        color: [0.22, 0.56, 0.36, 0.28],
-    });
-    lines.push(LineVertex {
-        pos: [0.0, half_extent, 0.0],
-        color: [0.26, 0.82, 0.52, 0.80],
-    });
-    lines.push(LineVertex {
-        pos: [0.0, 0.0, 0.0],
-        color: [0.28, 0.62, 0.96, 0.72],
-    });
-    lines.push(LineVertex {
-        pos: [0.0, 0.0, half_extent * 0.30],
-        color: [0.35, 0.72, 1.0, 0.88],
-    });
-
-    lines
-}
-
-fn sub3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-fn cross3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn norm3(v: [f32; 3]) -> [f32; 3] {
-    let l = dot3(v, v).sqrt().max(1e-8);
-    [v[0] / l, v[1] / l, v[2] / l]
-}
-
-fn mul_mat4(a: [[f32; 4]; 4], b: [[f32; 4]; 4]) -> [[f32; 4]; 4] {
-    let mut out = [[0.0_f32; 4]; 4];
-    for c in 0..4 {
-        for r in 0..4 {
-            out[c][r] = a[0][r] * b[c][0]
-                + a[1][r] * b[c][1]
-                + a[2][r] * b[c][2]
-                + a[3][r] * b[c][3];
-        }
-    }
-    out
-}
-
-fn build_view_proj(
-    eye: [f32; 3],
-    target: [f32; 3],
-    fov_y: f32,
-    aspect: f32,
-    distance: f32,
-) -> [[f32; 4]; 4] {
-    let f = norm3(sub3(target, eye));
-    let s = norm3(cross3(f, [0.0, 0.0, 1.0]));
-    let u = cross3(s, f);
-
-    let view = [
-        [s[0], u[0], -f[0], 0.0],
-        [s[1], u[1], -f[1], 0.0],
-        [s[2], u[2], -f[2], 0.0],
-        [-dot3(s, eye), -dot3(u, eye), dot3(f, eye), 1.0],
-    ];
-
-    // Scale-adaptive clip planes keep constant 2000:1 depth precision from micrometers to kilometers.
-    let d = distance.max(1e-3);
-    let near = (d * 0.015).max(1e-5);
-    let far = (d * 30.0).max(near * 2000.0);
-    let fy = 1.0 / (fov_y * 0.5).tan();
-    let fx = fy / aspect.max(0.1);
-    let nf = 1.0 / (near - far);
-
-    let proj = [
-        [fx, 0.0, 0.0, 0.0],
-        [0.0, fy, 0.0, 0.0],
-        [0.0, 0.0, far * nf, -1.0],
-        [0.0, 0.0, near * far * nf, 0.0],
-    ];
-
-    mul_mat4(proj, view)
 }

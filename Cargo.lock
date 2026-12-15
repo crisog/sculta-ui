@@ -2611,11 +2611,19 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "rune",
+ "scultui-core",
+ "wgpu",
+]
+
+[[package]]
+name = "scultui-core"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
  "sculta-core",
  "sculta-lang",
  "serde",
  "serde_json",
- "wgpu",
 ]
 
 [[package]]
