@@ -1,3 +1,6 @@
+pub const ORBIT_RAD_PER_PX: f32 = 0.0085;
+pub const PITCH_LIMIT_RAD: f32 = 1.50;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenderMode {
     Shaded,
@@ -66,8 +69,8 @@ impl CameraState {
     }
 
     pub fn orbit_from(&mut self, origin: CameraState, dx: f32, dy: f32) {
-        self.yaw = origin.yaw - dx * 0.0085;
-        self.pitch = (origin.pitch + dy * 0.0085).clamp(-1.50, 1.50);
+        self.yaw = origin.yaw - dx * ORBIT_RAD_PER_PX;
+        self.pitch = (origin.pitch + dy * ORBIT_RAD_PER_PX).clamp(-PITCH_LIMIT_RAD, PITCH_LIMIT_RAD);
     }
 
     pub fn pan_from(&mut self, origin: CameraState, dx: f32, dy: f32) {
@@ -86,11 +89,46 @@ impl CameraState {
         ];
     }
 
-    pub fn zoom_by(&mut self, factor: f32) {
+    pub fn zoom_bounds(&self) -> (f32, f32) {
         let r = self.scene_radius.max(1e-4);
-        let min_d = r * 0.25;
-        let max_d = r * 45.0;
-        self.distance = (self.distance * factor).clamp(min_d, max_d);
+        (r * 0.25, r * 45.0)
+    }
+
+    /// Zooms distance by `factor` with progressive rubber-band resistance past `[min_d, max_d]`.
+    pub fn zoom_by(&mut self, factor: f32) {
+        let (min_d, max_d) = self.zoom_bounds();
+        let next = self.distance * factor;
+        if next < min_d {
+            // Soft resistance below `min_d`, capped at 0.65 * min_d.
+            let hard_min = min_d * 0.65;
+            let damped = self.distance + (next - self.distance) * 0.32;
+            self.distance = damped.max(hard_min);
+        } else if next > max_d {
+            // Soft resistance above `max_d`, capped at 1.45 * max_d.
+            let hard_max = max_d * 1.45;
+            let damped = self.distance + (next - self.distance) * 0.32;
+            self.distance = damped.min(hard_max);
+        } else {
+            self.distance = next;
+        }
+    }
+
+    /// Gently springs `self.distance` back inside `[min_d, max_d]` after rubber-band overshoot.
+    /// Returns `true` while still rebounding.
+    pub fn settle_zoom_bounds(&mut self, dt: f32) -> bool {
+        let (min_d, max_d) = self.zoom_bounds();
+        let clamped = self.distance.clamp(min_d, max_d);
+        let diff = clamped - self.distance;
+        let eps = (self.scene_radius * 1e-4).max(1e-5);
+        if diff.abs() <= eps {
+            if self.distance != clamped {
+                self.distance = clamped;
+            }
+            return false;
+        }
+        let alpha = 1.0 - (-12.0 * dt.clamp(0.0, 0.1)).exp();
+        self.distance += diff * alpha;
+        true
     }
 
     pub fn apply_preset(&mut self, preset: CameraPreset) {

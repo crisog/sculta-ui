@@ -131,6 +131,7 @@ fn setup(s: &mut AppState, waker: Waker) {
 
 fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
+    let prev_agents = s.fleet.agents.len();
 
     let mut pending = Vec::new();
     if let Some(rx) = &s.rx {
@@ -143,11 +144,28 @@ fn poll(s: &mut AppState, t: f64, tx: &mut Tx) -> bool {
         changed = true;
     }
 
+    if s.fleet.agents.len() != prev_agents {
+        // Let newly arriving or departing agent tiles enter/exit and reflow smoothly.
+        tx.animated();
+    }
+
     let outcome = s.fleet.tick(t);
     if outcome.changed {
         changed = true;
     }
-    if let Some(delay) = outcome.next_wake_secs {
+
+    let mut next_wake = outcome.next_wake_secs;
+    if let Some(until) = s.copied_until {
+        if t >= until {
+            s.copied_until = None;
+            changed = true;
+        } else {
+            let rem = (until - t).max(0.0);
+            next_wake = Some(next_wake.map_or(rem, |prev| prev.min(rem)));
+        }
+    }
+
+    if let Some(delay) = next_wake {
         tx.wake_after(Duration::from_secs_f64(delay));
     }
 
@@ -173,8 +191,19 @@ fn key_to_command(ev: &KeyEvent) -> Option<Command> {
     }
 }
 
-fn on_key(s: &mut AppState, ev: &KeyEvent, _tx: &mut Tx) -> bool {
-    key_to_command(ev).is_some_and(|cmd| s.fleet.apply_command(cmd))
+fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let Some(cmd) = key_to_command(ev) else {
+        return false;
+    };
+    if !s.fleet.apply_command(cmd) {
+        return false;
+    }
+    // High-frequency keyboard actions apply immediately without transition delay;
+    // Escape keeps the spatial return flight back to the wall tile.
+    if !matches!(cmd, Command::Collapse) {
+        tx.instant();
+    }
+    true
 }
 
 fn main() {

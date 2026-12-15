@@ -3,7 +3,7 @@ use crate::camera::{CameraState, Framing, RenderMode};
 use crate::command::Command;
 use crate::watch::WatcherEvent;
 
-const TILE_DRAG_THRESHOLD_PX: f32 = 4.0;
+const TILE_DRAG_THRESHOLD_PX: f32 = 8.0;
 const IDLE_COOLING_SECS: f64 = 10.0;
 const REPLAY_INITIAL_DELAY_SECS: f64 = 0.55;
 const REPLAY_STAGGER_SECS: f64 = 0.08;
@@ -131,6 +131,7 @@ impl Fleet {
                 if self.turntable {
                     for a in &mut self.agents {
                         a.user_moved_cam = false;
+                        a.stop_orbit_momentum();
                     }
                 }
                 true
@@ -230,6 +231,7 @@ impl Fleet {
             }
             Command::ApplyPreset(preset) => {
                 if let Some(agent) = self.expanded_agent_mut() {
+                    agent.stop_orbit_momentum();
                     agent.camera_goal.apply_preset(preset);
                     self.turntable = false;
                     return true;
@@ -409,14 +411,23 @@ impl Fleet {
         animating || self.has_pending_replay()
     }
 
+    /// Returns the active drag action once dragging has engaged (used for live cursor feedback).
+    pub fn active_drag_action(&self) -> Option<DragAction> {
+        match self.gesture {
+            Gesture::Dragging { action, .. } => Some(action),
+            Gesture::Idle | Gesture::Pressed { .. } => None,
+        }
+    }
+
     /// Starts a tile pointer gesture on agent `idx`.
     /// Requires passing the drag threshold before orbiting/panning; if released
     /// below threshold with `click_to_expand`, expands the tile.
     pub fn begin_tile_drag(&mut self, idx: usize, action: DragAction, click_to_expand: bool) {
-        let Some(agent) = self.agents.get(idx) else {
+        let Some(agent) = self.agents.get_mut(idx) else {
             self.gesture = Gesture::Idle;
             return;
         };
+        agent.stop_orbit_momentum();
         self.gesture = Gesture::Pressed {
             agent_id: agent.id.clone(),
             origin: agent.camera,
@@ -431,6 +442,7 @@ impl Fleet {
             self.gesture = Gesture::Idle;
             return;
         };
+        agent.stop_orbit_momentum();
         agent.user_moved_cam = true;
         self.gesture = Gesture::Dragging {
             agent_id: agent.id.clone(),
@@ -476,23 +488,35 @@ impl Fleet {
         false
     }
 
-    /// Finishes the active gesture, honoring cancellation and final release displacement.
+    /// Finishes the active gesture, honoring cancellation, release displacement, and orbit velocity.
     /// Returns `true` if it resolved as a clean click that expanded a tile.
-    pub fn end_drag(&mut self, dx: f32, dy: f32, cancelled: bool) -> bool {
+    pub fn end_drag(&mut self, dx: f32, dy: f32, velocity_px: [f32; 2], cancelled: bool) -> bool {
         if cancelled {
             self.gesture = Gesture::Idle;
             return false;
         }
         let _ = self.move_drag(dx, dy);
         let gesture = std::mem::take(&mut self.gesture);
-        if let Gesture::Pressed {
-            agent_id,
-            click_to_expand: true,
-            ..
-        } = gesture
-            && let Some(pos) = self.agents.iter().position(|a| a.id == agent_id)
-        {
-            return self.apply_command(Command::Expand(pos));
+        match gesture {
+            Gesture::Pressed {
+                agent_id,
+                click_to_expand: true,
+                ..
+            } => {
+                if let Some(pos) = self.agents.iter().position(|a| a.id == agent_id) {
+                    return self.apply_command(Command::Expand(pos));
+                }
+            }
+            Gesture::Dragging {
+                agent_id,
+                action: DragAction::Orbit,
+                ..
+            } => {
+                if let Some(agent) = self.agents.iter_mut().find(|a| a.id == agent_id) {
+                    agent.apply_orbit_release_velocity(velocity_px);
+                }
+            }
+            Gesture::Idle | Gesture::Pressed { .. } | Gesture::Dragging { .. } => {}
         }
         false
     }
