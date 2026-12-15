@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  core:
+    name: Core (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (scultui-core)
+        run: cargo clippy --locked -p scultui-core --all-targets -- -D warnings
+
+      - name: Test (scultui-core)
+        run: cargo test --locked -p scultui-core
+
+  macos:
+    name: App & Shaders (macOS)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Clippy (workspace)
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Test (workspace + WGSL validation)
+        run: cargo test --locked --workspace
+
+      - name: Build release binary
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "13.0"
+        run: cargo build --locked --release -p scultui
+
+      - name: Bundle Scultui.app
+        run: ./scripts/bundle-macos.sh --skip-build --zip
+
+      - name: Upload macOS bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: Scultui-macos-arm64
+          path: target/dist/Scultui-macos-*.zip
+          if-no-files-found: error
